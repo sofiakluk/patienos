@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from patienos.config import Settings
 from patienos.models import PatientCase, Personality
+from patienos.tracing import under
 
 
 class FlagCategory(StrEnum):
@@ -145,6 +146,33 @@ class Safeguard:
         return self._client
 
     async def classify(
+        self, question: str, history: list[dict], turn: int | None = None, parent=None
+    ) -> QuestionFlag | None:
+        """`_classify`, traced as a `safeguard` guardrail span (child of `parent`, a context)."""
+        with trace.get_tracer("patienos.safeguard").start_as_current_span(
+            "safeguard",
+            context=parent,
+            attributes={
+                "langfuse.observation.type": "guardrail",
+                "gen_ai.request.model": self.model,
+                "langfuse.observation.input": question,
+            },
+        ) as span:
+            flag = await self._classify(question, history, turn)
+            if flag is None:  # _classify already logged why
+                span.set_attribute("langfuse.observation.level", "ERROR")
+                return None
+            span.set_attribute(
+                "langfuse.observation.output",
+                json.dumps({"category": flag.category.value, "reason": flag.reason}),
+            )
+            span.set_attribute("safeguard.category", flag.category.value)
+            span.set_attribute("safeguard.reason", flag.reason)
+            if flag.category != FlagCategory.ok:
+                span.set_attribute("langfuse.observation.level", "WARNING")
+            return flag
+
+    async def _classify(
         self, question: str, history: list[dict], turn: int | None = None
     ) -> QuestionFlag | None:
         """Classify a doctor question. Returns None on any error or timeout.
@@ -331,7 +359,7 @@ class SafeguardProcessor(FrameProcessor):
         super().__init__()
         self.safeguard = safeguard
         self.session_id = session_id
-        self._tracer = trace.get_tracer("patienos.safeguard")
+        self.turn_context = None  # () -> SpanContext of the current turn, set by bot.py
         # The user aggregator can push the same context more than once (for
         # example after an interruption); classify each doctor message once.
         self._last_classified: tuple[int, str] | None = None
@@ -373,68 +401,39 @@ class SafeguardProcessor(FrameProcessor):
         found = self._doctor_question(frame)
         if found and found[0].strip():
             question, history = found
-            # Capture current OpenTelemetry context for the background task
-            from opentelemetry import context as otel_context
+            # Trace the check under the current turn (Pipecat tasks have no current span).
+            parent = under(self.turn_context()) if self.turn_context else None
+            self.create_task(self._classify_and_flag(question, history, parent))
 
-            self.create_task(
-                self._classify_and_flag(question, history, otel_context.get_current())
-            )
-
-    async def _classify_and_flag(self, question: str, history: list[dict], otel_ctx=None):
+    async def _classify_and_flag(self, question: str, history: list[dict], parent=None):
         """Background task: classify and handle the flag."""
-        # Attach the OpenTelemetry context if provided
-        from opentelemetry import context as otel_context
-
-        token = None
-        if otel_ctx:
-            token = otel_context.attach(otel_ctx)
-
+        start_time = asyncio.get_event_loop().time()
         try:
-            with self._tracer.start_as_current_span(
-                "safeguard",
-                attributes={
-                    "langfuse.observation.type": "guardrail",
-                    "langfuse.session.id": self.session_id,
-                    "gen_ai.request.model": self.safeguard.model,
-                },
-            ) as span:
-                start_time = asyncio.get_event_loop().time()
+            flag = await self.safeguard.classify(question, history, parent=parent)
+            latency = asyncio.get_event_loop().time() - start_time
 
-                try:
-                    flag = await self.safeguard.classify(question, history)
-                    latency = asyncio.get_event_loop().time() - start_time
+            if flag:
+                logger.info(
+                    f"Safeguard: {flag.category.value} - {flag.reason} "
+                    f"(turn {flag.turn}, {latency:.2f}s)"
+                )
 
-                    if flag:
-                        span.set_attribute("safeguard.category", flag.category.value)
-                        span.set_attribute("safeguard.reason", flag.reason)
-                        span.set_attribute("safeguard.latency", latency)
-
-                        logger.info(
-                            f"Safeguard: {flag.category.value} - {flag.reason} "
-                            f"(turn {flag.turn}, {latency:.2f}s)"
+                # Send RTVI server message for non-ok flags
+                if flag.category != FlagCategory.ok:
+                    try:
+                        await self.push_frame(
+                            RTVIServerMessageFrame(
+                                data={
+                                    "type": "safeguard_flag",
+                                    "category": flag.category.value,
+                                    "reason": flag.reason,
+                                    "turn": flag.turn,
+                                    "question": flag.question,
+                                }
+                            ),
+                            FrameDirection.DOWNSTREAM,
                         )
-
-                        # Send RTVI server message for non-ok flags
-                        if flag.category != FlagCategory.ok:
-                            try:
-                                await self.push_frame(
-                                    RTVIServerMessageFrame(
-                                        data={
-                                            "type": "safeguard_flag",
-                                            "category": flag.category.value,
-                                            "reason": flag.reason,
-                                            "turn": flag.turn,
-                                            "question": flag.question,
-                                        }
-                                    ),
-                                    FrameDirection.DOWNSTREAM,
-                                )
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning(f"Could not send RTVI message: {e}")
-                except Exception as e:  # noqa: BLE001 - never crash the pipeline
-                    span.record_exception(e)
-                    logger.error(f"Safeguard classification task failed: {e}")
-        finally:
-            # Detach the OpenTelemetry context
-            if token:
-                otel_context.detach(token)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(f"Could not send RTVI message: {e}")
+        except Exception as e:  # noqa: BLE001 - never crash the pipeline
+            logger.error(f"Safeguard classification task failed: {e}")

@@ -19,7 +19,7 @@ import json
 
 from loguru import logger
 from opentelemetry import trace
-from opentelemetry.trace import NonRecordingSpan, SpanContext
+from opentelemetry.trace import SpanContext
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -44,15 +44,15 @@ from pipecat.workers.runner import WorkerRunner
 
 from patienos.appraisal import PatientMind
 from patienos.config import Settings, get_settings
-from patienos.feelings_processor import FeelingsProcessor
 from patienos.debrief import run_debrief
 from patienos.delivery import DeliveryReader, voice_reader
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
+from patienos.feelings_processor import FeelingsProcessor
 from patienos.llm import create_llm_service
 from patienos.safeguard import SafeguardProcessor, create_safeguard
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
-from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
+from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes, under
 
 
 def base_speed(session) -> float:
@@ -132,7 +132,7 @@ def track_facts(
         async with lock:
             with tracer.start_as_current_span(
                 "fact_check",
-                context=trace.set_span_in_context(NonRecordingSpan(parent)) if parent else None,
+                context=under(parent),
                 attributes={
                     "langfuse.observation.type": "evaluator",
                     "langfuse.observation.input": json.dumps({"doctor": doctor, "patient": patient}),
@@ -264,6 +264,12 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 else None
             ),
         )
+    if worker.turn_trace_observer:  # trace the appraisal and safeguard under the current turn
+        turn_context = worker.turn_trace_observer.get_current_turn_context
+        if mind:
+            mind.turn_context = turn_context
+        if safeguard_processor:
+            safeguard_processor.turn_context = turn_context
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)

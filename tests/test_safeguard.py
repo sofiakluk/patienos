@@ -392,3 +392,50 @@ async def test_processor_classifies_context_frames_once():
             "question": "How do I bake bread?",
         }
     ]
+
+
+async def test_safeguard_check_is_traced_under_the_turn(span_exporter):
+    """The processor parents each check under the current turn; non-ok is a WARNING."""
+    from opentelemetry import trace
+    from pipecat.frames.frames import LLMMessagesAppendFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from patienos.models import load_case, load_personality
+
+    case = load_case(CASE_PATH)
+    personality = load_personality(resolve(SETTINGS.personalities_dir, "chatty"))
+    safeguard = Safeguard(
+        api_key="fake", model="fake-model", timeout=1.0, case=case, personality=personality,
+        client=FakeAnthropicClient(response_category="harassment", response_reason="rude"),
+    )
+    with trace.get_tracer("test").start_as_current_span("turn") as turn:
+        turn_ctx = turn.get_span_context()
+    processor = SafeguardProcessor(safeguard=safeguard, session_id="test-session")
+    processor.turn_context = lambda: turn_ctx
+    processor.push_frame = lambda f, d=None: asyncio.sleep(0)
+    processor.create_task = lambda coro: asyncio.create_task(coro)
+
+    frame = LLMMessagesAppendFrame(messages=[{"role": "user", "content": "Bad question"}])
+    await processor.process_frame(frame, FrameDirection.DOWNSTREAM)
+    await asyncio.sleep(0.2)
+
+    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "safeguard"]
+    assert span.parent.span_id == turn_ctx.span_id
+    assert span.attributes["langfuse.observation.type"] == "guardrail"
+    assert span.attributes["gen_ai.request.model"] == "fake-model"
+    assert span.attributes["langfuse.observation.input"] == "Bad question"
+    assert '"harassment"' in span.attributes["langfuse.observation.output"]
+    assert span.attributes["langfuse.observation.level"] == "WARNING"
+
+
+async def test_failed_safeguard_check_is_an_error_span(span_exporter):
+    from patienos.models import load_case, load_personality
+
+    safeguard = Safeguard(
+        api_key="fake", model="fake-model", timeout=1.0, case=load_case(CASE_PATH),
+        personality=load_personality(resolve(SETTINGS.personalities_dir, "chatty")),
+        client=FakeAnthropicClient(should_error=True),
+    )
+    assert await safeguard.classify("Hello", []) is None  # still never raises
+    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "safeguard"]
+    assert span.attributes["langfuse.observation.level"] == "ERROR"

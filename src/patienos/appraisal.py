@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass, field
 
 from loguru import logger
+from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 
 from patienos.config import Settings
@@ -19,6 +20,7 @@ from patienos.delivery import AUDIO_EVENTS, REMARK_COOLDOWN, REMARKS, DeliveryTu
 from patienos.feelings import EVENTS, FeelingState, estimate_dt
 from patienos.llm import create_llm_service
 from patienos.models import PatientCase
+from patienos.tracing import under
 
 _SYSTEM = """You analyse one turn of a doctor-patient conversation for a training simulator. \
 Decide which of the listed events the DOCTOR's LAST turn contains, from the patient's point of \
@@ -80,6 +82,7 @@ class PatientMind:
     state: FeelingState = field(init=False)
     _llm: object = field(init=False, default=None)
     _remarked: dict[str, int] = field(init=False, default_factory=dict)  # kind -> turn
+    turn_context: object = None  # () -> SpanContext of the current turn, set by bot.py for tracing
 
     def __post_init__(self) -> None:
         self.state = FeelingState(self.case)
@@ -93,6 +96,7 @@ class PatientMind:
             "llm_effort": "low", "llm_thinking": None, "llm_max_tokens": 800,
         })
         self._llm = create_llm_service(appraisal_settings, system)
+        self._model = appraisal_settings.llm_model
 
     async def appraise(self, recent: list[dict], delivery: str = "") -> tuple[dict[str, float], str]:
         """`recent` = the last few {"role","content"} messages, ending with the doctor.
@@ -111,11 +115,25 @@ class PatientMind:
                         f"in just_now if it matters): {delivery}")
         ctx = LLMContext()
         ctx.add_message({"role": "user", "content": content})
-        try:
-            raw = await self._llm.run_inference(ctx) or ""
-        except Exception as e:  # noqa: BLE001 - feelings must never break the conversation
-            logger.warning(f"appraisal failed: {e}")
-            return {}, ""
+        with trace.get_tracer("patienos.appraisal").start_as_current_span(
+            "appraisal",
+            context=under(self.turn_context() if self.turn_context else None),
+            attributes={
+                "langfuse.observation.type": "generation",
+                "gen_ai.request.model": self._model,
+                "langfuse.observation.input": json.dumps(
+                    self._llm.get_llm_adapter().get_messages_for_logging(ctx)
+                ),
+            },
+        ) as span:
+            try:
+                raw = await self._llm.run_inference(ctx) or ""
+            except Exception as e:  # noqa: BLE001 - feelings must never break the conversation
+                logger.warning(f"appraisal failed: {e}")
+                span.set_attribute("langfuse.observation.level", "ERROR")
+                span.set_attribute("langfuse.observation.status_message", str(e))
+                return {}, ""
+            span.set_attribute("langfuse.observation.output", raw)
         return parse_appraisal(raw, set(self.state.effects) - set(AUDIO_EVENTS))
 
     def _remark(self, delivery: DeliveryTurn) -> None:

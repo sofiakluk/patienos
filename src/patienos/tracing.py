@@ -23,7 +23,9 @@ import dataclasses
 
 from loguru import logger
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.sdk.trace import SpanProcessor
+from opentelemetry.trace import NonRecordingSpan, SpanContext
 from pipecat.frames.frames import LLMMessagesAppendFrame, UserStartedSpeakingFrame
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
@@ -35,6 +37,15 @@ _initialized = False
 
 # Span name -> Langfuse observation type. stt/llm/tts become generations on their own.
 _TYPES = {"conversation": "agent", "turn": "chain"}
+
+
+def under(span_context: SpanContext | None) -> Context | None:
+    """Context to start a child of `span_context` (e.g. the current turn).
+
+    Pipecat passes trace context explicitly, so in its tasks there is no current
+    span; None keeps whatever is current (the chat REPL's spans).
+    """
+    return trace.set_span_in_context(NonRecordingSpan(span_context)) if span_context else None
 
 
 class _ObservationTypes(SpanProcessor):

@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from types import SimpleNamespace
 
 from patienos.bot import track_facts
 from patienos.config import Settings, get_settings
@@ -18,9 +19,14 @@ def _case():
 class _FakeJudge:
     """Stands in for the judge LLM: returns canned replies and records prompts."""
 
+    settings = SimpleNamespace(model="fake-judge")
+
     def __init__(self, *replies):
         self.replies = list(replies)
         self.prompts = []
+
+    def get_llm_adapter(self):
+        return SimpleNamespace(get_messages_for_logging=lambda context: context.get_messages())
 
     async def run_inference(self, context, **kwargs):
         self.prompts.append(context.get_messages()[-1]["content"])
@@ -237,5 +243,8 @@ async def test_fact_check_is_traced_under_the_turn_and_flags_leaks(span_exporter
     (span,) = [s for s in exporter.get_finished_spans() if s.name == "fact_check"]
     assert span.parent.span_id == turn_ctx.span_id
     assert span.attributes["langfuse.observation.type"] == "evaluator"
+    assert span.attributes["gen_ai.request.model"] == "fake-judge"
+    assert "<facts>" in span.attributes["langfuse.observation.input"]  # the judge's real prompt
+    assert span.attributes["langfuse.observation.metadata.raw_reply"].startswith("[")
     assert span.attributes["langfuse.observation.level"] == "WARNING"
     assert list(span.attributes["langfuse.observation.metadata.volunteered"]) == [leaked]

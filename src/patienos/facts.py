@@ -28,6 +28,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.llm_service import LLMService
 
@@ -160,9 +161,16 @@ class FactTracker:
         prompt = render(
             "fact_tracker_turn.j2", facts=locked, earlier=earlier, doctor=doctor, patient=patient
         )
-        reply = await self._llm.run_inference(
-            LLMContext(messages=[{"role": "user", "content": prompt}])
-        )
+        context = LLMContext(messages=[{"role": "user", "content": prompt}])
+        span = trace.get_current_span()  # the `fact_check` span bot.py opened around this call
+        if span.is_recording():
+            span.set_attribute("gen_ai.request.model", self._llm.settings.model)
+            span.set_attribute(
+                "langfuse.observation.input",
+                json.dumps(self._llm.get_llm_adapter().get_messages_for_logging(context)),
+            )
+        reply = await self._llm.run_inference(context)
+        span.set_attribute("langfuse.observation.metadata.raw_reply", reply or "")
         new = []
         for fact_id, asked in parse_reveals(reply, {f.id for f in locked}):
             self.unlocked.append(fact_id)

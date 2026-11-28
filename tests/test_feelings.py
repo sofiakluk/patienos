@@ -186,3 +186,30 @@ def test_voice_follows_anger_up_and_calms_after_apology():
         s.step({"repair": 1, "empathy": 1, "summarises": 1}, 30)
         s.voice_hint()
     assert s.voice_hint()[2] < angry[2]
+
+
+async def test_appraisal_is_traced_under_the_turn(span_exporter):
+    from opentelemetry import trace
+
+    from patienos.appraisal import PatientMind
+    from patienos.config import Settings
+    from patienos.models import load_case
+
+    settings = Settings(_env_file=None, anthropic_api_key="test")
+    mind = PatientMind(settings, load_case(settings.cases_dir / "walter_pancreatic_bad_news.json"))
+
+    async def fake_inference(context, **kwargs):
+        return '{"events": {}, "just_now": "calm"}'
+
+    mind._llm.run_inference = fake_inference
+    with trace.get_tracer("test").start_as_current_span("turn") as turn:
+        turn_ctx = turn.get_span_context()
+    mind.turn_context = lambda: turn_ctx
+    await mind.appraise([{"role": "user", "content": "What brings you in?"}])
+
+    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "appraisal"]
+    assert span.parent.span_id == turn_ctx.span_id
+    assert span.attributes["langfuse.observation.type"] == "generation"
+    assert span.attributes["gen_ai.request.model"] == settings.llm_model
+    assert "What brings you in?" in span.attributes["langfuse.observation.input"]
+    assert span.attributes["langfuse.observation.output"] == '{"events": {}, "just_now": "calm"}'
