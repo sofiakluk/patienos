@@ -11,8 +11,10 @@ def main() -> None:
 
     # shortcut: importing the runner re-loads .env with override=True and later resets
     # logging to DEBUG (system prompt included). Fine: this console is developer-only.
+    from pipecat.runner.run import app
     from pipecat.runner.run import main as run_pipecat
 
+    from patienos.api import router
     from patienos.bot import bot, create_services
     from patienos.config import get_settings
     from patienos.session import build_session
@@ -27,4 +29,5 @@ def main() -> None:
     # The Pipecat runner looks for a `bot` function on the `__main__` module,
     # which for a console script is the generated wrapper, not this package.
     sys.modules["__main__"].bot = bot
+    app.include_router(router)  # /api/... for the custom frontend, same port as /start
     run_pipecat()

@@ -17,7 +17,9 @@ patienos/
 │   ├── __init__.py, __main__.py   `patienos`: voice server entry point
 │   ├── config.py                  settings from env / .env
 │   ├── models.py                  schemas for cases and personalities
-│   ├── session.py                 case + personality -> system prompt for one session
+│   ├── session.py                 start or resume a conversation -> session
+│   ├── store.py                   conversation storage (SQLite)
+│   ├── api.py                     HTTP API for a custom frontend
 │   ├── prompt.py                  renders the Jinja templates
 │   ├── prompts/*.j2               all prompt text
 │   ├── llm.py                     LLM provider registry
@@ -25,14 +27,16 @@ patienos/
 │   ├── bot.py                     voice pipeline: STT -> LLM -> TTS
 │   ├── tracing.py                 Langfuse tracing (OpenTelemetry)
 │   └── chat.py                    `patienos-chat`: text-only REPL
-├── tests/                         30 tests, no network (fakes for Claude and the CLI)
+├── tests/                         39 tests, no network (fakes for Claude and the CLI)
+├── docs/api.md                    HTTP and realtime API reference
 └── docs/source-files.md           this file
 ```
 
 Data flow of one session:
 
 ```
-/start body or .env defaults ─▶ session.py ─▶ models.py (load + validate JSON)
+frontend ─▶ api.py ─▶ store.py (SQLite: conversations)
+/start {conversation_id} ─▶ session.py ─▶ store.py (resume) + models.py (load + validate JSON)
                                      │
                                      ▼
                        prompt.py + prompts/patient_system.j2 ─▶ system prompt + prompt_id
@@ -115,22 +119,55 @@ sensitive facts, example lines and TTS hints. `resolve()` maps an id to a JSON f
 - Only `schema_version: "1.0"`. No migrations, and no published JSON Schema for
   authors.
 
-## `session.py`: one session's content
+## `session.py`: start or resume a conversation
 
-**Purpose.** Turns `(case_id, personality_id, user_id)` into a `PatientSession`:
-loaded models, rendered system prompt, and `prompt_id` (a 12-character hash).
-`session_from_body()` reads these from the runner's `/start` body.
+**Purpose.** Turns a request into a `PatientSession`: loaded models, rendered system
+prompt, `prompt_id` (a 12-character hash), `conversation_id`, and `history` (the
+stored transcript). `start_conversation()` checks the ids and stores a new, empty
+conversation; the API and `/start` both use it. `session_from_body()` reads the
+runner's `/start` body: a `conversation_id` resumes that conversation, otherwise it
+starts a new one from `case_id` / `personality_id` / `user_id` or the `.env`
+defaults.
 
 **Guarantees**
-- A missing or non-dict body falls back to the `.env` defaults.
+- A missing or non-dict body starts a new conversation with the defaults.
   *test_session_from_runner_body*
-- Bad ids raise (`ValueError` or `FileNotFoundError`) instead of loading something
-  else. *test_resolve_rejects_path_traversal*
+- Resuming restores the stored case, personality, `user_id` and transcript. An
+  unknown `conversation_id` raises instead of starting a new one.
+  *test_resume_restores_case_personality_and_transcript*
+- Bad ids raise before anything is stored. *test_bad_ids_are_404,
+  test_resolve_rejects_path_traversal*
 
 **Limitations**
+- A resumed conversation uses the *current* prompt templates. If they changed, the
+  new `prompt_id` is stored with the next save.
 - JSON files are read from disk for every session (no cache). That's fine at the
   expected load of a few sessions.
 - `user_id` comes from the client unchecked and goes into traces as-is.
+
+## `store.py`: conversation storage
+
+**Purpose.** `ConversationStore` keeps one SQLite row per conversation: ids, case,
+personality, user, the latest `prompt_id`, timestamps, and the transcript as a
+JSON list of `{"role": "user" | "assistant", "content": text}`. `transcript()`
+pulls that clean text out of a Pipecat `LLMContext`.
+
+**Guarantees**
+- Only dialogue text is stored: no system prompt, no provider-specific blocks such
+  as Claude's thinking. Any LLM provider can therefore resume any conversation.
+  *test_transcript_keeps_only_dialogue_text*
+- Listings are newest activity first, can be filtered by `user_id`, and leave out
+  the messages. *test_create_list_and_get_conversations*
+- The file and folder are created on first use. *By design.*
+
+**Limitations**
+- A save replaces the whole transcript (last write wins). **Two browser tabs on the
+  same conversation overwrite each other's turns.** Nothing locks a conversation.
+- No delete, rename, or per-message timestamps yet.
+- SQLite calls run on the event loop (a few ms each; marked `shortcut:`). Fine for
+  one machine, not for several servers sharing one database.
+- Transcripts are personal training data stored unencrypted in `var/`, which git
+  ignores.
 
 ## `prompt.py` + `prompts/*.j2`: all prompt text
 
@@ -238,6 +275,27 @@ stream events go to Pipecat as if they came from the SDK.
 - It depends on Claude Code CLI flags (`--tools ""`, `--setting-sources ""`,
   `--system-prompt-file`, ...) that may change between versions.
 
+## `api.py`: HTTP API for a custom frontend
+
+**Purpose.** The `/api/...` routes listed in the README, added to Pipecat's runner
+app so they share port 7860 with `/start`: lists of cases and personalities, and
+creating, listing and reading conversations.
+
+**Guarantees**
+- Case listings return only `case_id`, `title` and `language`: never
+  `instructor_only` or the hidden facts. *test_listings_show_no_instructor_or_hidden_data*
+- Unknown or malformed ids return 404, and nothing is half-created.
+  *test_bad_ids_are_404, test_unknown_conversation_is_404*
+- Allows browser requests from other origins (CORS), so a frontend on another port
+  works. *Checked by hand.*
+
+**Limitations**
+- **No authentication.** `user_id` is only a filter, so anyone who can reach the
+  port can read every transcript. Fine on one machine; add auth before exposing
+  it.
+- The case `title` is author-written, so keep diagnoses out of titles.
+- No pagination on the conversation list.
+
 ## `bot.py`: voice pipeline
 
 **Purpose.** One Pipecat pipeline per browser session:
@@ -250,6 +308,10 @@ attributes on the root span, typed turns).
 - A session that fails to start, for example with an unknown `case_id`, is logged and
   its WebRTC call closed, so the browser doesn't hang.
   *test_failed_session_closes_the_webrtc_call*
+- A resumed session starts with the stored transcript. The full transcript is saved
+  after every patient reply, and once more however the session ends, so a doctor
+  line the patient never answered is kept too.
+  *test_pipeline_saves_each_reply_when_resuming* (the final save is by design)
 - The case can choose a TTS voice (`voice.cartesia_voice_id`), and the personality can
   set TTS speed and emotion. *By design.*
 
@@ -333,6 +395,8 @@ bot and needs only an LLM backend. Commands: `/prompt`, `/reset`, `/quit`.
 | `test_llm_stream.py` | the exact Claude request and token streaming (fake SDK client); the `openai` provider |
 | `test_claude_cli.py` | the `claude-cli` provider against a fake `claude` script that replays a real captured stream (`fixtures/claude_cli_stream.jsonl`) |
 | `test_tracing_graph.py` | trace shape with a real Pipecat worker and an in-memory span exporter |
+| `test_conversations.py` | API (listings, create, list, get, 404s), resume, transcript cleaning, saving from a real pipeline |
+| `conftest.py` | points every test at a temporary database |
 
 Nothing in the tests calls a real API, the real CLI or Langfuse. Run them with
 `uv run pytest`.

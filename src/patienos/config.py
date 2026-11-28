@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     personalities_dir: Path = PROJECT_ROOT / "data" / "personalities"
     default_case: str = "acs_chest_pain_template"
     default_personality: str = "chatty"
+    conversations_db: Path = PROJECT_ROOT / "var" / "conversations.db"  # SQLite, created on use
 
     # --- Tracing (Langfuse via OpenTelemetry) ---
     langfuse_public_key: str | None = None

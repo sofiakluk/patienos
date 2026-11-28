@@ -101,13 +101,15 @@ def test_resolve_rejects_path_traversal():
         resolve(SETTINGS.cases_dir, "does_not_exist")
 
 
-def test_session_from_runner_body():
-    s = session_from_body(SETTINGS, {"personality_id": "shy", "user_id": "doc-1"})
+def test_session_from_runner_body(tmp_path):
+    settings = SETTINGS.model_copy(update={"conversations_db": tmp_path / "c.db"})
+    s = session_from_body(settings, {"personality_id": "shy", "user_id": "doc-1"})
     assert s.personality.personality_id == "shy"
-    assert s.case.case_id == SETTINGS.default_case
+    assert s.case.case_id == settings.default_case
     assert s.user_id == "doc-1"
     assert len(s.prompt_id) == 12
-    assert session_from_body(SETTINGS, None).personality.personality_id == "chatty"
+    assert s.conversation_id and s.history == []
+    assert session_from_body(settings, None).personality.personality_id == "chatty"
 
 
 def test_services_construct_with_requested_llm_settings():

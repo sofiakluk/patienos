@@ -44,6 +44,30 @@ POST /start
 {"transport": "webrtc", "body": {"case_id": "acs_chest_pain_template", "personality_id": "shy", "user_id": "doctor-42"}}
 ```
 
+## API for a custom frontend
+
+`uv run patienos` serves these next to the voice endpoints, on the same port
+(CORS is open for local development). Full reference with examples, the WebRTC
+handshake and realtime messages: [`docs/api.md`](docs/api.md); live schema at
+`http://localhost:7860/docs`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/cases` | Cases to pick from: `case_id`, `title`, `language` (never the hidden or instructor data) |
+| `GET /api/personalities` | `personality_id`, `name`, `description` |
+| `POST /api/conversations` | New conversation: `{case_id?, personality_id?, user_id?}` → `201` with its `id` |
+| `GET /api/conversations?user_id=` | Previous conversations, newest first, with `message_count` (no messages) |
+| `GET /api/conversations/{id}` | One conversation with its transcript |
+| `POST /start` | Voice: `{"transport": "webrtc", "body": {"conversation_id": "<id>"}}`. Starts or **resumes** it |
+
+Conversations live in SQLite (`var/conversations.db`, set by `CONVERSATIONS_DB`).
+The transcript is saved after every patient reply and when the call ends.
+Resuming loads the same case, personality and transcript, then waits for the
+doctor to speak. A `/start` without `conversation_id` (the prebuilt client)
+creates a new conversation from `case_id` / `personality_id` or the defaults.
+In Langfuse, the session id is the conversation id, so every connection to one
+conversation is grouped together.
+
 ## Project layout
 
 `data/` holds patient cases and personalities (JSON), `src/patienos/` the code,

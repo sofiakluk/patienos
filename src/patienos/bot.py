@@ -14,8 +14,6 @@ Run with:  uv run patienos  (then open http://localhost:7860/client)
 
 from __future__ import annotations
 
-import uuid
-
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -33,11 +31,16 @@ from pipecat.services.llm_service import LLMService
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
+from pipecat.turns.user_start.min_words_user_turn_start_strategy import (
+    MinWordsUserTurnStartStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from patienos.config import Settings, get_settings
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
+from patienos.store import ConversationStore, transcript
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
 
 
@@ -73,24 +76,47 @@ def create_services(
     return stt, llm, tts
 
 
+def persist_transcript(assistant_aggregator, context: LLMContext, store, session):
+    """Save the whole transcript after every patient reply. Returns the save function."""
+
+    def save():
+        store.save_messages(
+            session.conversation_id, transcript(context.get_messages()), session.prompt_id
+        )
+
+    @assistant_aggregator.event_handler("on_assistant_turn_stopped")
+    async def on_reply(aggregator, message):
+        save()
+
+    return save
+
+
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
     settings = get_settings()
     session = session_from_body(settings, runner_args.body)
-    session_id = getattr(runner_args, "session_id", None) or str(uuid.uuid4())
+    # One conversation can span several connections; Langfuse groups them by it.
+    session_id = session.conversation_id
     logger.info(
-        f"Session {session_id}: case={session.case.case_id} "
-        f"personality={session.personality.personality_id} prompt={session.prompt_id}"
+        f"Conversation {session_id}: case={session.case.case_id} "
+        f"personality={session.personality.personality_id} prompt={session.prompt_id} "
+        f"resumed_messages={len(session.history)}"
     )
 
     tracing = init_tracing(settings)
     stt, llm, tts = create_services(settings, session)
 
     # The system prompt lives in the LLM service settings, so the context only
-    # holds the dialogue. The doctor speaks first, as in a real consultation.
-    context = LLMContext()
+    # holds the dialogue (the stored one when resuming). The doctor speaks first.
+    context = LLMContext(messages=list(session.history))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
-        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(),
+            # Two spoken words to interrupt the patient, so coughs and "mm-hmm" don't.
+            user_turn_strategies=UserTurnStrategies(
+                start=[MinWordsUserTurnStartStrategy(min_words=2)]
+            ),
+        ),
     )
 
     pipeline = Pipeline(
@@ -118,6 +144,9 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             user_id=session.user_id,
         ),
     )
+    save = persist_transcript(
+        assistant_aggregator, context, ConversationStore(settings.conversations_db), session
+    )
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
@@ -129,10 +158,13 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        logger.info(f"Session {session_id}: client disconnected")
+        logger.info(f"Conversation {session_id}: client disconnected")
         await runner.cancel()
 
-    await runner.run()
+    try:
+        await runner.run()
+    finally:
+        save()  # also keeps a doctor line the patient never got to answer
 
 
 async def bot(runner_args: RunnerArguments):
