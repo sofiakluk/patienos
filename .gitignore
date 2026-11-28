@@ -6,3 +6,5 @@ __pycache__/
 debriefs/
 .DS_Store
 var/
+frontend/tsconfig.tsbuildinfo
+var/conversations.db
