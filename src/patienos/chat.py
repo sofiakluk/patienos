@@ -32,6 +32,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from patienos.appraisal import PatientMind, with_state
 from patienos.config import get_settings
 from patienos.debrief import run_debrief
+from patienos.feelings import FeelingState
 from patienos.llm import create_llm_service
 from patienos.session import build_session
 from patienos.tracing import init_tracing, session_attributes
@@ -78,6 +79,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                feelings=mind.state if mind else None,
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
             print(f"(debrief failed: {e})")
@@ -113,7 +115,7 @@ async def _repl(llm, session, tracer, model: str, session_id: str, mind: Patient
         if text == "/reset":
             context = LLMContext()
             if mind:
-                mind = PatientMind(mind.settings, mind.case)
+                mind.state = FeelingState(mind.case)  # same mind, so the debrief sees it
             print("(conversation reset)")
             continue
 

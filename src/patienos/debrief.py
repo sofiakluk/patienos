@@ -31,6 +31,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from patienos.config import Settings
+from patienos.feelings import FeelingState
 from patienos.models import HiddenFact, Importance, PatientCase
 
 # --------------------------------------------------------------------------- #
@@ -248,6 +249,27 @@ class Tally(BaseModel):
     total: int
 
 
+class FeelingPoint(BaseModel):
+    """The patient's eight feelings (0-100) right after one doctor turn; turn 0 = start."""
+
+    turn: int  # transcript index of the doctor turn that caused it
+    values: dict[str, float]
+    note: str = ""  # the appraiser's one-line reading of that turn
+
+
+def feeling_points(state: FeelingState | None, turns: list[Turn]) -> list[FeelingPoint]:
+    if state is None or not state.history:
+        return []
+    doctor = [t.index for t in turns if t.speaker == "Doctor"] or [0]
+    points = [FeelingPoint(turn=0, values=FeelingState(state.case).values())]
+    for log in state.history:
+        # ponytail: k-th appraisal = k-th doctor turn; voice interruptions can shift this by one
+        points.append(FeelingPoint(
+            turn=doctor[min(log.turn, len(doctor)) - 1], values=log.values, note=log.just_now
+        ))
+    return points
+
+
 class DebriefReport(BaseModel):
     session_id: str
     case_id: str
@@ -260,6 +282,7 @@ class DebriefReport(BaseModel):
     facts: list[FactResult]
     transcript: list[Turn]
     learning_objectives: list[str] = []
+    feelings: list[FeelingPoint] = []  # empty when the case has no feelings block
 
 
 def _norm(s: str) -> str:
@@ -363,6 +386,7 @@ async def run_debrief(
     *,
     session_id: str,
     personality_id: str,
+    feelings: FeelingState | None = None,
 ) -> DebriefReport | None:
     """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said."""
     from patienos.dashboard import render_dashboard
@@ -380,6 +404,7 @@ async def run_debrief(
         personality_id=personality_id,
         model=settings.debrief_model,
     )
+    report.feelings = feeling_points(feelings, turns)
     out = settings.debriefs_dir
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{_safe(session_id)}.json").write_text(report.model_dump_json(indent=2), "utf-8")
@@ -401,3 +426,64 @@ def load_report(settings: Settings, session_id: str) -> DebriefReport | None:
     if not path.is_file():
         return None
     return DebriefReport.model_validate_json(path.read_text("utf-8"))
+
+
+# --------------------------------------------------------------------------- #
+# Sample report for /debrief-test: the real feelings engine on a scripted
+# bad-news consultation, so the dashboard can be styled without a call or LLM.
+# --------------------------------------------------------------------------- #
+
+_SAMPLE = [  # (doctor, patient, appraisal events, appraiser note)
+    ("Hello, I'm Dr. Weber. What brings you in today?",
+     "Morning, doctor! So, am I going to live? Ha. I've got a crossword waiting.",
+     {"introduces_self": 1, "open_question": 1}, "friendly start"),
+    ("Do you have any pain?",
+     "Not pain really. A dull ache in my upper back, three weeks or so.",
+     {"relevant_question": 1}, ""),
+    ("Any changes in your weight?",
+     "My belt's gone in two notches. Seven kilos, maybe. Ingrid says I look thin.",
+     {"relevant_question": 1}, ""),
+    ("The CT shows a pancreatic mass with biliary obstruction and likely hepatic mets.",
+     "A what? Doctor, I... what does that mean?",
+     {"bad_news_blunt": 1, "jargon": 1}, "news dropped in jargon, no warning"),
+    ("Sorry, that was far too fast. Can I explain it properly?",
+     "...Yes. Please.",
+     {"repair": 1, "checks_understanding": 0.6}, "apologised for rushing"),
+    ("There is a growth in the pancreas. I'm afraid it looks like cancer.",
+     "Cancer. Like my mother. I knew it, I think. I just hoped.",
+     {"bad_news_plain": 1, "mentions_mother": 0.6}, "plain, kind words"),
+    ("That must be a huge shock. What's going through your mind right now?",
+     "Toronto. My granddaughter. Will I still see her?",
+     {"empathy": 1, "asks_ice": 1}, "named the shock, asked his worries"),
+    ("We can treat the jaundice this week, and plan the next steps together.",
+     "So there is something you can do. Alright. Alright.",
+     {"hope_given": 1, "reassurance": 0.7, "plain_language": 0.6}, "a concrete next step"),
+]
+
+
+def sample_report(settings: Settings) -> DebriefReport:
+    from patienos.models import load_case
+
+    case = load_case(settings.cases_dir / "walter_pancreatic_bad_news.json")
+    state = FeelingState(case)
+    messages: list[dict] = []
+    for doctor, patient, events, note in _SAMPLE:
+        state.step(events, dt=20, just_now=note)
+        messages += [{"role": "user", "content": doctor}, {"role": "assistant", "content": patient}]
+    turns = transcript_from_messages(messages)
+    found = {"pain": (3, 4), "weight_loss": (5, 6), "family_history": (11, 12),
+             "ice_concern": (13, 14)}
+    judgements = [
+        FactJudgement(
+            fact_id=f.id, uncovered=f.id in found, rationale="Sample data.",
+            student_turn=found.get(f.id, (None, None))[0],
+            student_quote=turns[found[f.id][0] - 1].text if f.id in found else None,
+            patient_turn=found.get(f.id, (None, None))[1],
+            patient_quote=turns[found[f.id][1] - 1].text if f.id in found else None,
+        )
+        for f in case.hidden_facts
+    ]
+    report = score(case, turns, Extraction(facts=judgements), session_id="debrief-test",
+                   personality_id=case.suggested_personality or "default", model="sample data")
+    report.feelings = feeling_points(state, turns)
+    return report

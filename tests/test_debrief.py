@@ -120,3 +120,15 @@ async def test_run_debrief_writes_files(tmp_path, monkeypatch):
 async def test_empty_call_is_skipped(messages, tmp_path):
     settings = Settings(_env_file=None, debriefs_dir=tmp_path)
     assert await run_debrief(settings, CASE, messages, session_id="x", personality_id="p") is None
+
+
+def test_sample_report_has_feelings_chart():
+    from patienos.debrief import sample_report
+
+    report = sample_report(SETTINGS)
+    assert report.feelings[0].turn == 0
+    # each point after the start sits on a doctor turn
+    doctor = {t.index for t in report.transcript if t.speaker == "Doctor"}
+    assert {p.turn for p in report.feelings[1:]} <= doctor
+    html = render_dashboard(report)
+    assert "How the patient felt" in html and 'class="fline s-trust"' in html

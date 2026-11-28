@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from html import escape
 
-from patienos.debrief import DebriefReport, FactResult, Tally
+from patienos.debrief import DebriefReport, FactResult, FeelingPoint, Tally, Turn
 from patienos.facts import CATEGORY_LABELS
-from patienos.models import Importance
+from patienos.models import FEELINGS, Importance
 
 _LABELS = {
     Importance.critical: "Critical",
@@ -143,6 +143,58 @@ background:var(--surface);border:1.5px solid var(--line);color:inherit;text-deco
 .session-row-text{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .session-row-name{font-size:16px;font-weight:600}
 .footnote{margin:0;font-size:13px;color:var(--muted)}
+.feel-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+.feel-head p{margin:4px 0 0}
+.feel-legend{display:flex;flex-wrap:wrap;gap:6px}
+.fchip{display:inline-flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border-radius:999px;
+font-size:13px;font-weight:600;background:var(--fill);color:var(--ink-2);cursor:pointer;
+user-select:none;transition:opacity .15s,background .15s}
+.fchip input{position:absolute;opacity:0;pointer-events:none}
+.fchip i{width:14px;height:3px;border-radius:2px}
+.fchip:has(input:not(:checked)){opacity:.45;background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.fchip:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
+.fchart{position:relative}
+.fchart svg{display:block;width:100%;height:auto;overflow:visible}
+.fgrid{stroke:var(--line);stroke-width:1}
+.fgrid.mid{stroke-dasharray:3 5}
+.faxis{font:500 12px var(--font);fill:var(--muted)}
+.faxis-link:hover .faxis{fill:var(--blue-ink)}
+.fline{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
+stroke-dasharray:1;stroke-dashoffset:1;animation:fdraw 1.1s cubic-bezier(.3,.7,.2,1) .1s forwards}
+.fend{font:600 12.5px var(--font);fill:var(--ink-2)}
+@keyframes fdraw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.fline{animation:none;stroke-dashoffset:0}}
+.fcol{position:absolute;top:0;bottom:0}
+.fcol::before{content:"";position:absolute;left:50%;top:4%;bottom:11%;border-left:1px dashed var(--muted);
+opacity:0;transition:opacity .12s}
+.fdot{position:absolute;left:50%;width:10px;height:10px;border-radius:50%;
+transform:translate(-50%,-50%) scale(.4);border:2px solid #fff;box-shadow:0 1px 3px rgba(20,23,28,.25);
+opacity:0;transition:opacity .12s,transform .12s}
+.ftip{position:absolute;top:2%;left:calc(50% + 14px);z-index:2;width:250px;padding:12px 14px;
+border-radius:12px;background:var(--surface);border:1px solid var(--line);
+box-shadow:0 10px 30px rgba(20,23,28,.12);font-size:13px;line-height:1.4;
+opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .12s,transform .12s;
+pointer-events:none}
+.fcol.flip .ftip{left:auto;right:calc(50% + 14px)}
+.fcol:hover::before,.fcol:hover .fdot{opacity:1}
+.fcol:hover .fdot{transform:translate(-50%,-50%) scale(1)}
+.fcol:hover .ftip{opacity:1;visibility:visible;transform:none}
+.ftip b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.ftip q{display:block;margin:2px 0 6px;color:var(--ink)}
+.ftip em{display:block;margin-bottom:8px;color:var(--ink-2)}
+.ftip ul{list-style:none;margin:0;padding:8px 0 0;border-top:1px solid var(--line);
+display:flex;flex-direction:column;gap:3px}
+.ftip li{display:flex;align-items:center;gap:8px}
+.ftip li i{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.ftip li span{flex-grow:1}
+.ftip li strong{font-variant-numeric:tabular-nums}
+.ftip li small{width:34px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.feel-table summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.feel-table table{margin-top:10px;border-collapse:collapse;font-size:13px;
+font-variant-numeric:tabular-nums}
+.feel-table th,.feel-table td{padding:4px 10px;text-align:right;border-bottom:1px solid var(--line)}
+.feel-table th:first-child{text-align:left}
+@media (max-width:640px){.ftip{width:200px}.fend{display:none}}
 @media (max-width:900px){.conversation{position:static;max-height:none}}
 @media (max-width:520px){.big{font-size:44px}}
 """
@@ -208,6 +260,124 @@ def _quote(label: str, turn: int | None, text: str | None, verified: bool) -> st
     where = f' · <a href="#t{turn}">turn {turn}</a>' if turn else ""
     flag = "" if verified else '<span class="flag">⚠ not found verbatim in transcript</span>'
     return f'<blockquote class="q"><b>{label}{where}{flag}</b>“{escape(text)}”</blockquote>'
+
+
+# Fixed colour per feeling (entity, never rank), from the dataviz categorical palette.
+# Order checked with its validator: neighbours stay apart, also for colour-blind eyes.
+_FEELING_COLORS = {
+    "trust": "#257de0", "fear": "#f47230", "sadness": "#6a4ce2", "anger": "#ec4647",
+    "energy": "#00b894", "confusion": "#f2a600", "hope": "#008a17", "shame": "#ee7fac",
+}
+_W, _H, _PL, _PR, _PT, _PB = 1000, 300, 34, 92, 12, 34  # viewBox and plot padding
+
+
+def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
+    """Line chart of the feelings per doctor turn: inline SVG, hover and toggles in pure CSS."""
+    if len(points) < 2:
+        return ""
+    names = [f for f in _FEELING_COLORS if f in FEELINGS]
+    n = len(points)
+    step = (_W - _PL - _PR) / (n - 1)
+    xs = [_PL + i * step for i in range(n)]
+
+    def y(v: float) -> float:
+        return _PT + (1 - max(0.0, min(100.0, v)) / 100) * (_H - _PT - _PB)
+
+    def val(p: FeelingPoint, f: str) -> float:
+        return p.values.get(f, 0.0)
+
+    # Show the four that moved most; the rest are one tap away in the legend.
+    spread = {f: max(val(p, f) for p in points) - min(val(p, f) for p in points) for f in names}
+    shown = set(sorted(names, key=lambda f: -spread[f])[:4])
+
+    grid = "".join(
+        f'<line class="fgrid{" mid" if v in (25, 75) else ""}" x1="{_PL}" x2="{_W - _PR}" '
+        f'y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
+        + (f'<text class="faxis" x="{_PL - 10}" y="{y(v) + 4:.1f}" text-anchor="end">{v}</text>'
+           if v in (0, 50, 100) else "")
+        for v in (0, 25, 50, 75, 100)
+    )
+    every = max(1, -(-n // 14))  # at most ~14 x labels
+    ticks = "".join(
+        f'<a class="faxis-link" href="#t{p.turn}"><text class="faxis" x="{xs[i]:.1f}" '
+        f'y="{_H - 10}" text-anchor="middle">{"Start" if p.turn == 0 else p.turn}</text></a>'
+        for i, p in enumerate(points) if p.turn and (i % every == 0 or i == n - 1)
+    ) + f'<text class="faxis" x="{xs[0]:.1f}" y="{_H - 10}" text-anchor="middle">Start</text>'
+
+    lines, ends = [], []
+    for f in names:
+        pts = [(xs[i], y(val(p, f))) for i, p in enumerate(points)]
+        d = f"M{pts[0][0]:.1f},{pts[0][1]:.1f}"
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            m = (x0 + x1) / 2  # flat tangents at each point: smooth, never overshoots 0-100
+            d += f" C{m:.1f},{y0:.1f} {m:.1f},{y1:.1f} {x1:.1f},{y1:.1f}"
+        lines.append(
+            f'<path class="fline s-{f}" pathLength="1" stroke="{_FEELING_COLORS[f]}" d="{d}"/>'
+        )
+        ends.append([pts[-1][1], f])
+    ends.sort()
+    for i in range(1, len(ends)):  # nudge end labels apart
+        ends[i][0] = max(ends[i][0], ends[i - 1][0] + 14)
+    labels = "".join(
+        f'<text class="fend s-{f}" x="{xs[-1] + 10:.1f}" y="{ly + 4:.1f}">{f.capitalize()}</text>'
+        for ly, f in ends
+    )
+
+    said = {t.index: t.text for t in transcript}
+    cols = []
+    for i, p in enumerate(points):
+        rows = []
+        for f in names:
+            delta = "" if i == 0 else f"{val(p, f) - val(points[i - 1], f):+.0f}"
+            rows.append(
+                f'<li class="s-{f}"><i style="background:{_FEELING_COLORS[f]}"></i>'
+                f"<span>{f.capitalize()}</span><strong>{val(p, f):.0f}</strong>"
+                f"<small>{'' if delta in ('+0', '-0') else delta}</small></li>"
+            )
+        text = said.get(p.turn, "")
+        if len(text) > 110:
+            text = text[:110] + "…"
+        head = (
+            "<b>Start of the consultation</b>" if p.turn == 0
+            else f"<b>Turn {p.turn} · you said</b><q>{escape(text)}</q>"
+        )
+        note = f"<em>{escape(p.note)}</em>" if p.note else ""
+        dots = "".join(
+            f'<i class="fdot s-{f}" style="top:{y(val(p, f)) / _H * 100:.2f}%;'
+            f'background:{_FEELING_COLORS[f]}"></i>'
+            for f in names
+        )
+        left = (xs[i] - step / 2) / _W * 100
+        cols.append(
+            f'<div class="fcol{" flip" if i > n / 2 else ""}" '
+            f'style="left:{left:.2f}%;width:{step / _W * 100:.2f}%">{dots}'
+            f'<div class="ftip" role="tooltip">{head}{note}<ul>{"".join(rows)}</ul></div></div>'
+        )
+
+    chips = "".join(
+        f'<label class="fchip"><input type="checkbox" id="fx-{f}"'
+        f'{" checked" if f in shown else ""}><i style="background:{_FEELING_COLORS[f]}"></i>'
+        f"{f.capitalize()}</label>"
+        for f in names
+    )
+    toggles = "".join(f".feel:has(#fx-{f}:not(:checked)) .s-{f}{{display:none}}" for f in names)
+    head_row = "".join(f"<th>{'Start' if p.turn == 0 else p.turn}</th>" for p in points)
+    body_rows = "".join(
+        f"<tr><th>{f.capitalize()}</th>"
+        + "".join(f"<td>{val(p, f):.0f}</td>" for p in points)
+        + "</tr>"
+        for f in names
+    )
+    return f"""<section class="card panel feel" aria-labelledby="h-feel"><style>{toggles}</style>
+<div class="feel-head"><div><h2 id="h-feel" class="title-sm">How the patient felt</h2>
+<p class="muted small">Each feeling from 0 to 100 after each of your turns. Hover a turn to see why.</p>
+</div><div class="feel-legend" role="group" aria-label="Feelings shown">{chips}</div></div>
+<div class="fchart"><svg viewBox="0 0 {_W} {_H}" role="img"
+aria-label="The patient's feelings over the consultation">{grid}{ticks}{"".join(lines)}{labels}</svg>
+{"".join(cols)}</div>
+<details class="feel-table"><summary>Show as a table</summary><div style="overflow-x:auto"><table>
+<thead><tr><th>Turn</th>{head_row}</tr></thead><tbody>{body_rows}</tbody></table></div></details>
+</section>"""
 
 
 def _fact(r: FactResult) -> str:
@@ -308,6 +478,8 @@ def render_dashboard(report: DebriefReport) -> str:
 </div>
 <div class="tiles">{tiles}</div>
 </section>
+
+{_feelings_chart(report.feelings, report.transcript)}
 
 <div class="layout">
 <div class="facts">

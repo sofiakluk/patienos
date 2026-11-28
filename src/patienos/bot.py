@@ -199,9 +199,10 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
 
     # Feelings (patienos.feelings): appraise each doctor turn, add <current_state>.
     feelings = []
+    mind = None
     if settings.feelings and session.case.feelings:
-        feelings = [FeelingsProcessor(PatientMind(settings, session.case),
-                                      base_speed=base_speed(session))]
+        mind = PatientMind(settings, session.case)
+        feelings = [FeelingsProcessor(mind, base_speed=base_speed(session))]
 
     pipeline = Pipeline(
         [
@@ -276,6 +277,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                feelings=mind.state if mind else None,
             )
             if report:
                 logger.info(f"Debrief ready: /debrief/{session_id}")
