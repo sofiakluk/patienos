@@ -28,7 +28,9 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from loguru import logger
 from opentelemetry import trace
+from opentelemetry.trace import SpanContext
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.llm_service import LLMService
 
@@ -36,6 +38,7 @@ from patienos.config import Settings
 from patienos.llm import create_llm_service
 from patienos.models import PatientCase
 from patienos.prompt import render
+from patienos.tracing import under
 
 CATEGORY_LABELS = {
     "presenting": "Presenting complaint",
@@ -127,16 +130,24 @@ class FactTracker:
         self._llm = llm
         self.unlocked: list[str] = []  # reveal order
         self.volunteered: set[str] = set()  # told without the doctor asking
-        for item in unlocked:  # stored as {"id", "asked"}; older conversations: plain ids
-            fact_id, asked = (item, True) if isinstance(item, str) else (item.get("id"), item.get("asked", True))
+        self.evidence: dict[str, dict] = {}  # id -> {"doctor", "patient"}: the exchange that told it
+        for item in unlocked:  # stored as saved() writes it; older conversations: plain ids
+            item = {"id": item} if isinstance(item, str) else item
+            fact_id = item.get("id")
             if fact_id in self._by_id and fact_id not in self.unlocked:
                 self.unlocked.append(fact_id)
-                if not asked:
+                if not item.get("asked", True):
                     self.volunteered.add(fact_id)
+                if "patient" in item:
+                    self.evidence[fact_id] = {"doctor": item.get("doctor", ""), "patient": item["patient"]}
 
     def saved(self) -> list[dict]:
-        """What the store keeps: revealed facts in order, and whether each was asked for."""
-        return [{"id": i, "asked": i not in self.volunteered} for i in self.unlocked]
+        """What the store keeps (and the debrief reads): revealed facts in order,
+        whether each was asked for, and the exchange that revealed it."""
+        return [
+            {"id": i, "asked": i not in self.volunteered, **self.evidence.get(i, {})}
+            for i in self.unlocked
+        ]
 
     def message(self, new: Iterable[str] = ()) -> dict:
         return {
@@ -174,8 +185,44 @@ class FactTracker:
         new = []
         for fact_id, asked in parse_reveals(reply, {f.id for f in locked}):
             self.unlocked.append(fact_id)
+            self.evidence[fact_id] = {"doctor": doctor, "patient": patient}
             # Presenting symptoms are told freely by design, so they always count.
             if not asked and self._by_id[fact_id].reveal_when:
                 self.volunteered.add(fact_id)
             new.append(fact_id)
+        return new
+
+    async def check(
+        self, doctor: str, patient: str, earlier: list[dict], parent: SpanContext | None = None
+    ) -> list[str]:
+        """`update`, traced as a `fact_check` evaluator under `parent` (a turn).
+
+        WARNING level when the patient volunteered a fact. Never raises: a failed
+        check is logged and reveals nothing.
+        """
+        with trace.get_tracer("patienos.facts").start_as_current_span(
+            "fact_check",
+            context=under(parent),
+            attributes={
+                "langfuse.observation.type": "evaluator",
+                "langfuse.observation.input": json.dumps({"doctor": doctor, "patient": patient}),
+            },
+        ) as span:
+            try:
+                new = await self.update(doctor, patient, earlier)
+            except Exception as e:  # noqa: BLE001 - a failed check must not end the call
+                logger.exception("Fact check failed")
+                span.record_exception(e)
+                span.set_attribute("langfuse.observation.level", "ERROR")
+                return []
+            volunteered = [i for i in new if i in self.volunteered]
+            span.set_attribute(
+                "langfuse.observation.output",
+                json.dumps([{"id": i, "asked": i not in self.volunteered} for i in new]),
+            )
+            span.set_attribute("langfuse.observation.metadata.volunteered", volunteered)
+            if volunteered:  # a leak: the patient said a hidden fact nobody asked for
+                span.set_attribute("langfuse.observation.level", "WARNING")
+        if new:
+            logger.info(f"Facts revealed: {new} (volunteered: {volunteered})")
         return new

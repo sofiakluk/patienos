@@ -182,22 +182,23 @@ its caption fits the case's result.
 ## Post-call debrief
 
 When a call ends (the voice client hangs up, or `/quit` in `patienos-chat`),
-`src/patienos/debrief.py` grades the transcript:
+`src/patienos/debrief.py` builds the report. It makes **no LLM call of its own**:
 
-1. **One LLM call** (`DEBRIEF_MODEL`, default Claude Opus 5.5, structured
-   output) gets the hidden facts and the numbered transcript. For each fact it
-   returns `uncovered`, the doctor question and patient answer as verbatim
-   quotes with turn numbers, and a one-line rationale. It never sees
-   `importance`, so it can't go easier on critical facts.
+1. **The facts come from the live fact checker** (`src/patienos/facts.py`),
+   which judged every patient reply during the call (`FACTS_MODEL`, default
+   `LLM_MODEL`) and saved, per fact, whether the doctor asked for it and the
+   exchange that revealed it. The text chat runs the same check after each
+   reply. Hidden facts it never found count as missed.
 2. **Scoring in Python:** totals per importance (critical / relevant /
-   background) come from the case file. Each quote is checked against the
-   transcript, and one that can't be found is flagged ⚠ in the dashboard.
+   background) come from the case file. The saved exchange is located in the
+   transcript and shown as the doctor question and patient answer, with turn
+   numbers.
 3. `debriefs/<session_id>.json` and `.html` are written. The voice server
    serves them at `/debrief` (list) and `/debrief/<session_id>`. The text chat
    opens the HTML in the browser.
 
-`DEBRIEF_PROVIDER=claude-cli` runs the grading on the logged-in `claude` CLI
-(it defaults to `LLM_PROVIDER`). Set `DEBRIEF_ENABLED=false` to turn it off.
+Set `DEBRIEF_ENABLED=false` to turn it off. With `FACTS_TRACKING=false` there
+are no live checks, so every hidden fact shows as missed.
 
 ## LLM settings (Claude Sonnet 5.5)
 

@@ -15,10 +15,8 @@ Run with:  uv run patienos  (then open http://localhost:7860/client)
 from __future__ import annotations
 
 import asyncio
-import json
 
 from loguru import logger
-from opentelemetry import trace
 from opentelemetry.trace import SpanContext
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import LLMMessagesAppendFrame
@@ -54,7 +52,7 @@ from patienos.llm import create_llm_service
 from patienos.safeguard import SafeguardProcessor, create_safeguard
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
-from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes, under
+from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
 
 
 def base_speed(session) -> float:
@@ -128,35 +126,11 @@ def track_facts(
     """
     lock = asyncio.Lock()
     tasks: set[asyncio.Task] = set()
-    tracer = trace.get_tracer("patienos.facts")
 
     async def check(doctor: str, patient: str, earlier: list[dict], parent: SpanContext | None):
         async with lock:
-            with tracer.start_as_current_span(
-                "fact_check",
-                context=under(parent),
-                attributes={
-                    "langfuse.observation.type": "evaluator",
-                    "langfuse.observation.input": json.dumps({"doctor": doctor, "patient": patient}),
-                },
-            ) as span:
-                try:
-                    new = await tracker.update(doctor, patient, earlier)
-                except Exception as e:  # noqa: BLE001 - a failed check must not end the call
-                    logger.exception("Fact check failed")
-                    span.record_exception(e)
-                    span.set_attribute("langfuse.observation.level", "ERROR")
-                    return
-                volunteered = [i for i in new if i in tracker.volunteered]
-                span.set_attribute(
-                    "langfuse.observation.output",
-                    json.dumps([{"id": i, "asked": i not in tracker.volunteered} for i in new]),
-                )
-                span.set_attribute("langfuse.observation.metadata.volunteered", volunteered)
-                if volunteered:  # a leak: the patient said a hidden fact nobody asked for
-                    span.set_attribute("langfuse.observation.level", "WARNING")
+            new = await tracker.check(doctor, patient, earlier, parent)
             if new:
-                logger.info(f"Facts revealed: {new} (volunteered: {volunteered})")
                 save(tracker.saved())
                 await send(tracker.message(new))
 
@@ -356,6 +330,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 feelings=mind.state if mind else None,
                 delivery=delivery.meter.close(),
                 orders=orders,
+                facts=tracker.saved() if tracker else [],
                 trace_parent=conversation_trace.get("ctx"),
             )
             if report:

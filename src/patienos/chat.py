@@ -8,8 +8,9 @@ behaviour and prompt wording without STT/TTS in the loop.
 
 Commands: /prompt (print system prompt), /feelings (current values), /reset, /quit
 
-On /quit (or Ctrl-D) the transcript is graded and the debrief dashboard opens
-in the browser (see patienos.debrief).
+Each patient reply is checked for revealed facts in the background, as in the
+voice bot; on /quit (or Ctrl-D) the debrief dashboard opens in the browser with
+those results (see patienos.debrief).
 
 With Langfuse configured, each run is one `conversation` trace (same session
 attributes as the voice bot) with a `turn` span per exchange.
@@ -32,10 +33,12 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from patienos.appraisal import PatientMind, with_state
 from patienos.config import get_settings
 from patienos.debrief import run_debrief
+from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.feelings import FeelingState
 from patienos.llm import create_llm_service
 from patienos.safeguard import create_safeguard
 from patienos.session import build_session
+from patienos.store import transcript
 from patienos.tracing import init_tracing, session_attributes
 
 
@@ -66,8 +69,13 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
     ) as conv_span:
         try:
             mind = PatientMind(settings, session.case) if settings.feelings and session.case.feelings else None
+            tracker = (
+                FactTracker(session.case, create_fact_llm(settings))
+                if settings.facts_tracking
+                else None
+            )
             context = await _repl(
-                llm, safeguard, session, tracer, settings.llm_model, session_id, mind
+                llm, safeguard, session, tracer, settings.llm_model, session_id, mind, tracker
             )
         finally:
             if tracing:
@@ -84,6 +92,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
                 feelings=mind.state if mind else None,
+                facts=tracker.saved() if tracker else [],
                 trace_parent=trace.set_span_in_context(conv_span),
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
@@ -103,10 +112,24 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
 
 
 async def _repl(
-    llm, safeguard, session, tracer, model: str, session_id: str, mind: PatientMind | None = None
+    llm,
+    safeguard,
+    session,
+    tracer,
+    model: str,
+    session_id: str,
+    mind: PatientMind | None = None,
+    tracker: FactTracker | None = None,
 ) -> LLMContext:
     context = LLMContext()
     turn = 0
+    # Live fact checks, as in the voice bot: in the background, one at a time.
+    fact_lock, fact_checks = asyncio.Lock(), []
+
+    async def check_facts(earlier, doctor, patient):
+        async with fact_lock:
+            await tracker.check(doctor, patient, earlier)
+
     while True:
         try:
             text = (await asyncio.to_thread(input, "doctor> ")).strip()
@@ -126,6 +149,11 @@ async def _repl(
             context = LLMContext()
             if mind:
                 mind.state = FeelingState(mind.case)  # same mind, so the debrief sees it
+            if tracker:  # the debrief grades only the dialogue after the reset
+                await asyncio.gather(*fact_checks)
+                tracker.unlocked.clear()
+                tracker.volunteered.clear()
+                tracker.evidence.clear()
             print("(conversation reset)")
             continue
         if text == "/flags":
@@ -189,6 +217,9 @@ async def _repl(
 
         context.add_message({"role": "assistant", "content": reply})
         print(f"patient> {reply}\n")
+        if tracker:
+            exchange = last_exchange(transcript(context.get_messages()))
+            fact_checks.append(asyncio.create_task(check_facts(*exchange)))
 
         # Wait for classification to finish and show flag if any
         if classify_task:
@@ -199,6 +230,7 @@ async def _repl(
             except Exception:  # noqa: BLE001
                 pass
         print()
+    await asyncio.gather(*fact_checks)  # the debrief reads their results
     return context
 
 

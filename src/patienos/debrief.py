@@ -1,34 +1,23 @@
 """Post-call debrief: which hidden facts did the doctor uncover?
 
-After a consultation ends, one LLM call reads the transcript together with the
-case's hidden facts and returns, per fact, whether the patient disclosed it and
-the doctor/patient quotes that show it. Everything else is deterministic:
+No extra LLM call: the facts come from the live fact checker (patienos.facts),
+which judged every patient reply during the call and saved, per fact, the
+exchange that revealed it and whether the doctor asked for it. Everything here
+is deterministic:
 
 * Scores (8/12 uncovered, 5/5 critical, ...) are counted in Python from the
-  case's `importance` labels. The extractor never sees `importance`, so it can't
-  be lenient on critical facts or tilt the score.
-* Quotes are checked against the transcript. A quote the model paraphrased or
-  invented is kept but flagged (`*_quote_verified = False`) in the dashboard,
-  so a reviewer can double-check that judgement.
+  case's `importance` labels. The fact checker never sees `importance`.
+* Quotes are the saved exchange, located in the transcript (so they verify).
 
-Traced in Langfuse under the conversation: a `debrief` evaluator (scores,
-missed facts, unverified quotes) with the model call as a `debrief_llm`
-generation (prompt, structured output, token usage).
-
-The extraction runs on `DEBRIEF_PROVIDER` (defaults to `LLM_PROVIDER`):
-`anthropic` uses the API with structured outputs; `claude-cli` uses the
-logged-in `claude` CLI with `--json-schema`, like the patient's dev stopgap.
+Traced in Langfuse under the conversation as a `debrief` evaluator (scores,
+missed facts, unverified quotes).
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 import re
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -92,7 +81,7 @@ def render_transcript(turns: list[Turn]) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# LLM extraction (the only non-deterministic step)
+# Judgements from the live fact checker
 # --------------------------------------------------------------------------- #
 
 
@@ -122,133 +111,40 @@ class Extraction(BaseModel):
     facts: list[FactJudgement]
 
 
-_SYSTEM = """\
-You grade a medical history-taking exercise. A student doctor interviewed a \
-simulated patient. The patient knew some hidden facts and was only allowed to \
-reveal them when the doctor asked a matching question. Decide, for every hidden \
-fact, whether it came out in the conversation, and quote the evidence.
+def judgements(case: PatientCase, turns: list[Turn], facts: list) -> Extraction:
+    """One judgement per hidden fact from what the live fact checker saved.
 
-Rules:
-- "uncovered" is true only if a Patient turn actually states the core of the fact. \
-Details may be incomplete (e.g. "I smoke" without the amount still counts for \
-smoking), but a vague hint, a denial, or the doctor guessing it without the \
-patient confirming does not count.
-- student_quote: the Doctor question that elicited the disclosure, usually the \
-Doctor turn just before patient_turn. If the patient volunteered it unprompted, \
-set student_turn and student_quote to null.
-- If the fact was NOT uncovered but the doctor asked something close to it, you \
-may still give that Doctor turn as student_turn/student_quote and say why it \
-fell short in the rationale. Otherwise leave patient and student fields null.
-- Quotes must be copied verbatim from the transcript (an excerpt of one turn, \
-at most about 30 words; do not stitch turns together). Never paraphrase.
-- Return exactly one entry per hidden fact id, in the order given. Judge only \
-the hidden facts listed; ignore everything else."""
-
-
-def _facts_block(case: PatientCase) -> str:
-    # `importance` is deliberately left out so the grader treats every fact alike.
-    parts = []
+    `facts` is `FactTracker.saved()`: {"id", "asked", "doctor", "patient"} in
+    reveal order (older conversations: plain ids or no exchange, then no quotes).
+    """
+    found = {f["id"]: f for f in (x if isinstance(x, dict) else {"id": x} for x in facts)}
+    out = []
     for f in case.hidden_facts:
-        parts.append(
-            f'<fact id="{f.id}">\n<content>{f.fact}</content>\n'
-            f"<unlocked_by>{f.reveal_when}</unlocked_by>\n</fact>"
+        e = found.get(f.id)
+        if e is None:
+            out.append(FactJudgement(
+                fact_id=f.id, uncovered=False, student_turn=None, student_quote=None,
+                patient_turn=None, patient_quote=None,
+                rationale="Not revealed during the consultation.",
+            ))  # fmt: skip
+            continue
+        said = (e.get("patient") or "").strip()
+        patient = next(
+            (t for t in reversed(turns) if t.speaker == "Patient" and said and said in t.text),
+            None,
         )
-    return "<hidden_facts>\n" + "\n".join(parts) + "\n</hidden_facts>"
-
-
-def build_extraction_prompt(case: PatientCase, turns: list[Turn]) -> str:
-    return (
-        f"{_facts_block(case)}\n\n<transcript>\n{render_transcript(turns)}\n</transcript>\n\n"
-        "Judge every hidden fact against the transcript."
-    )
-
-
-async def _extract_anthropic(settings: Settings, prompt: str) -> tuple[Extraction, dict]:
-    import anthropic
-
-    if not settings.anthropic_api_key:
-        raise ValueError("ANTHROPIC_API_KEY is not set (needed for DEBRIEF_PROVIDER=anthropic)")
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    resp = await client.beta.messages.parse(
-        model=settings.debrief_model,
-        max_tokens=16000,
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-        output_format=Extraction,
-        output_config={"effort": settings.debrief_effort},
-        # On a safety decline the API retries on a fallback model in the same call.
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-    )
-    if resp.stop_reason == "refusal":
-        raise RuntimeError(f"debrief extraction refused: {resp.stop_details}")
-    if resp.parsed_output is None:
-        raise RuntimeError(f"debrief extraction returned no output (stop: {resp.stop_reason})")
-    return resp.parsed_output, resp.usage.model_dump()
-
-
-async def _extract_claude_cli(settings: Settings, prompt: str) -> tuple[Extraction, dict]:
-    workdir = Path(tempfile.mkdtemp(prefix="patienos-debrief-"))
-    system_file = workdir / "system_prompt.txt"
-    system_file.write_text(_SYSTEM, encoding="utf-8")
-    cmd = [
-        settings.claude_cli_path, "-p",
-        "--output-format", "json",
-        "--json-schema", json.dumps(Extraction.model_json_schema()),
-        "--system-prompt-file", str(system_file),
-        "--tools", "",
-        "--strict-mcp-config",
-        "--setting-sources", "",
-        "--disable-slash-commands",
-        "--no-session-persistence",
-        "--model", settings.debrief_model,
-        "--effort", settings.debrief_effort,
-    ]  # fmt: skip
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=workdir,
-        env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    out, err = await proc.communicate(prompt.encode())
-    try:
-        result = json.loads(out)
-    except json.JSONDecodeError:
-        raise RuntimeError(f"claude CLI failed: {err.decode(errors='replace')[:500]}") from None
-    if result.get("is_error") or "structured_output" not in result:
-        raise RuntimeError(f"claude CLI failed: {result.get('result') or result.get('subtype')}")
-    return Extraction.model_validate(result["structured_output"]), result.get("usage") or {}
-
-
-async def extract(settings: Settings, case: PatientCase, turns: list[Turn]) -> Extraction:
-    provider = settings.debrief_provider or settings.llm_provider
-    prompt = build_extraction_prompt(case, turns)
-    with _tracer.start_as_current_span(
-        "debrief_llm",
-        attributes={
-            "langfuse.observation.type": "generation",
-            "gen_ai.request.model": settings.debrief_model,
-            "langfuse.observation.metadata.provider": provider,
-            "langfuse.observation.input": json.dumps(
-                [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}]
-            ),
-        },
-    ) as span:
-        if provider == "claude-cli":
-            extraction, usage = await _extract_claude_cli(settings, prompt)
-        else:
-            # "openai" also points at Anthropic today; structured outputs need the native API.
-            extraction, usage = await _extract_anthropic(settings, prompt)
-        span.set_attribute("langfuse.observation.output", extraction.model_dump_json())
-        # `input_tokens` excludes the cached part of the prompt; count all of it.
-        cached = ("cache_creation_input_tokens", "cache_read_input_tokens")
-        input_tokens = sum(usage.get(k) or 0 for k in ("input_tokens", *cached))
-        span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
-        span.set_attribute("gen_ai.usage.output_tokens", usage.get("output_tokens") or 0)
-        return extraction
+        before = turns[patient.index - 2] if patient and patient.index > 1 else None
+        doctor = before if before and before.speaker == "Doctor" and e.get("asked", True) else None
+        out.append(FactJudgement(
+            fact_id=f.id, uncovered=True,
+            student_turn=doctor.index if doctor else None,
+            student_quote=doctor.text if doctor else None,
+            patient_turn=patient.index if patient else None,
+            patient_quote=said or None,
+            rationale="Asked for and told." if e.get("asked", True)
+            else "The patient told it without being asked.",
+        ))  # fmt: skip
+    return Extraction(facts=out)
 
 
 # --------------------------------------------------------------------------- #
@@ -495,9 +391,12 @@ async def run_debrief(
     feelings: FeelingState | None = None,
     delivery: list[DeliveryTurn] | None = None,
     orders: list[OrderedTest] | None = None,
+    facts: list | None = None,
     trace_parent: Context | None = None,
 ) -> DebriefReport | None:
-    """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said.
+    """Transcript + live fact checks -> score -> saved JSON + HTML. None if nothing was said.
+
+    `facts` is the live fact checker's `FactTracker.saved()`.
 
     `trace_parent` is the conversation span's context, so the debrief shows up in
     the conversation's trace; without it the debrief gets a trace of its own.
@@ -517,14 +416,13 @@ async def run_debrief(
             "langfuse.observation.input": render_transcript(turns),
         },
     ) as span:
-        extraction = await extract(settings, case, turns)
         report = score(
             case,
             turns,
-            extraction,
+            judgements(case, turns, facts or []),
             session_id=session_id,
             personality_id=personality_id,
-            model=settings.debrief_model,
+            model=settings.facts_model or settings.llm_model,  # the live fact checker's model
         )
         report.feelings = feeling_points(feelings, turns)
         report.delivery = delivery or []

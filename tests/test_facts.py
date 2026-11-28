@@ -120,7 +120,11 @@ async def test_volunteered_facts_are_marked_but_presenting_symptoms_never_are():
     tracker = FactTracker(case, judge)
     assert await tracker.update("When did it start?", "...") == [symptom, hidden]
     assert tracker.volunteered == {hidden}
-    assert tracker.saved() == [{"id": symptom, "asked": True}, {"id": hidden, "asked": False}]
+    said = {"doctor": "When did it start?", "patient": "..."}  # the exchange that revealed them
+    assert tracker.saved() == [
+        {"id": symptom, "asked": True, **said},
+        {"id": hidden, "asked": False, **said},
+    ]
     assert [f["asked"] for f in tracker.message()["unlocked"]] == [True, False]
 
 
@@ -177,7 +181,7 @@ async def test_track_facts_sends_and_saves_new_facts_after_a_reply():
     await reply(aggregator, None)  # nothing new the second time: no message
     await asyncio.gather(*tasks)
 
-    assert saved == [[{"id": fact, "asked": True}]]
+    assert saved == [[{"id": fact, "asked": True, "doctor": "Does it spread?", "patient": "Into my arm."}]]
     assert [m["new"] for m in sent] == [[fact]]
 
 

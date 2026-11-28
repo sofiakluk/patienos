@@ -7,7 +7,7 @@ from patienos.dashboard import render_dashboard
 from patienos.debrief import (
     Extraction,
     FactJudgement,
-    build_extraction_prompt,
+    judgements,
     run_debrief,
     score,
     transcript_from_messages,
@@ -71,10 +71,34 @@ def test_transcript_merges_and_numbers_turns():
     assert turns[2].index == 3
 
 
-def test_prompt_hides_importance():
-    prompt = build_extraction_prompt(CASE, transcript_from_messages(MESSAGES))
-    assert "critical" not in prompt.lower()
-    assert all(f'id="{f.id}"' in prompt for f in CASE.hidden_facts)
+# What the live fact checker saved during the call (FactTracker.saved()).
+FACTS = [
+    {
+        "id": "radiation_left_arm_jaw", "asked": True,
+        "doctor": "Does the pain spread anywhere?\nLike your arm or jaw?",
+        "patient": "Yeah, down my left arm, and this morning into my jaw.",
+    },
+    {"id": "smoking", "asked": False, "doctor": "Do you smoke?", "patient": "About twenty a day, I'm afraid."},
+    "father_heart_attack",  # saved before evidence existed: a plain id
+]  # fmt: skip
+
+
+def test_judgements_come_from_the_live_fact_checks():
+    turns = transcript_from_messages(MESSAGES)
+    j = {x.fact_id: x for x in judgements(CASE, turns, FACTS).facts}
+    assert [x.fact_id for x in judgements(CASE, turns, FACTS).facts] == [
+        f.id for f in CASE.hidden_facts
+    ]
+    asked = j["radiation_left_arm_jaw"]
+    assert asked.uncovered and (asked.student_turn, asked.patient_turn) == (3, 4)
+    assert asked.student_quote == turns[2].text
+    assert asked.patient_quote == "Yeah, down my left arm, and this morning into my jaw."
+    volunteered = j["smoking"]  # told unprompted: no doctor question credited
+    assert volunteered.uncovered and volunteered.student_quote is None
+    assert volunteered.patient_turn == 6
+    old = j["father_heart_attack"]
+    assert old.uncovered and old.patient_quote is None
+    assert not j["alcohol"].uncovered
 
 
 def test_scores_by_importance_and_flags_bad_quotes():
@@ -107,14 +131,14 @@ def test_dashboard_renders_and_escapes():
     assert "not found verbatim" in html
 
 
-async def test_run_debrief_writes_files(tmp_path, monkeypatch):
-    async def fake_extract(settings, case, turns):
-        return _extraction()
-
-    monkeypatch.setattr("patienos.debrief.extract", fake_extract)
+async def test_run_debrief_writes_files(tmp_path):
     settings = Settings(_env_file=None, debriefs_dir=tmp_path)
-    r = await run_debrief(settings, CASE, MESSAGES, session_id="abc/1", personality_id="shy")
+    r = await run_debrief(
+        settings, CASE, MESSAGES, session_id="abc/1", personality_id="shy", facts=FACTS
+    )
     assert r and (tmp_path / "abc_1.json").is_file() and (tmp_path / "abc_1.html").is_file()
+    assert r.overall.uncovered == 3
+    assert all(f.student_quote_verified and f.patient_quote_verified for f in r.facts)
 
 
 @pytest.mark.parametrize("messages", [[], [{"role": "user", "content": "hello?"}]])
@@ -135,22 +159,18 @@ def test_sample_report_has_feelings_chart():
     assert "How the patient felt" in html and 'class="fline s-trust"' in html
 
 
-async def test_debrief_is_traced_under_the_conversation(tmp_path, monkeypatch, span_exporter):
+async def test_debrief_is_traced_under_the_conversation(tmp_path, span_exporter):
     import json
 
     from opentelemetry import trace
 
-    async def fake_extract(settings, case, turns):
-        e = _extraction()
-        e.facts[0].patient_quote = "something the patient never said"  # unverifiable
-        return e
-
-    monkeypatch.setattr("patienos.debrief.extract", fake_extract)
+    facts = [*FACTS[1:], {**FACTS[0], "patient": "something not in this transcript"}]
     with trace.get_tracer("test").start_as_current_span("conversation") as conversation:
         parent = trace.set_span_in_context(conversation)
     settings = Settings(_env_file=None, debriefs_dir=tmp_path)
     report = await run_debrief(
-        settings, CASE, MESSAGES, session_id="s1", personality_id="shy", trace_parent=parent
+        settings, CASE, MESSAGES, session_id="s1", personality_id="shy", facts=facts,
+        trace_parent=parent,
     )
 
     (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "debrief"]
@@ -168,25 +188,6 @@ async def test_debrief_is_traced_under_the_conversation(tmp_path, monkeypatch, s
         if not (r.student_quote_verified and r.patient_quote_verified)
     ]
     assert span.attributes["langfuse.observation.level"] == "WARNING"
-
-
-async def test_debrief_model_call_is_a_generation_with_usage(monkeypatch, span_exporter):
-    from patienos.debrief import extract
-
-    async def fake_cli(settings, prompt):
-        usage = {"input_tokens": 2, "cache_creation_input_tokens": 1198, "output_tokens": 300}
-        return _extraction(), usage
-
-    monkeypatch.setattr("patienos.debrief._extract_claude_cli", fake_cli)
-    settings = Settings(_env_file=None, debrief_provider="claude-cli")
-    await extract(settings, CASE, transcript_from_messages(MESSAGES))
-
-    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "debrief_llm"]
-    assert span.attributes["langfuse.observation.type"] == "generation"
-    assert span.attributes["gen_ai.request.model"] == settings.debrief_model
-    assert span.attributes["gen_ai.usage.input_tokens"] == 1200  # cached prompt included
-    assert span.attributes["gen_ai.usage.output_tokens"] == 300
-    assert '"fact_id"' in span.attributes["langfuse.observation.output"]
 
 
 def test_pipecat_still_exposes_the_conversation_context_bot_py_reads():
