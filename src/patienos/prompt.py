@@ -36,9 +36,15 @@ _env = Environment(
     autoescape=False,
 )
 
+# Compiled once, at import: a running server keeps the templates that match its
+# code even if the files are edited later (Jinja would otherwise reload them, and
+# a template expecting new variables breaks the old code). A broken template
+# also fails at startup, not mid-consultation. Restart to pick up edits.
+_TEMPLATES = {name: _env.get_template(name) for name in _env.list_templates()}
+
 
 def render(template: str, **values) -> str:
-    return _env.get_template(template).render(**values)
+    return _TEMPLATES[template].render(**values)
 
 
 def build_system_prompt(case: PatientCase, personality: Personality) -> str:

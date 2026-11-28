@@ -4,7 +4,7 @@ Uses the same case/personality loading, system prompt and LLM factory as the
 voice bot, but needs only an LLM key. Handy for iterating on disclosure
 behaviour and prompt wording without STT/TTS in the loop.
 
-    uv run patienos-chat --case acs_chest_pain_template --personality shy
+    uv run patienos-chat --case sarah_celiac_unclear --personality shy
 
 Commands: /prompt (print system prompt), /reset, /quit
 

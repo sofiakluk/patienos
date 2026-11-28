@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     # --- Content ---
     cases_dir: Path = PROJECT_ROOT / "data" / "cases"
     personalities_dir: Path = PROJECT_ROOT / "data" / "personalities"
-    default_case: str = "acs_chest_pain_template"
+    default_case: str = "sarah_celiac_unclear"
     default_personality: str = "chatty"
     conversations_db: Path = PROJECT_ROOT / "var" / "conversations.db"  # SQLite, created on use
 

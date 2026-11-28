@@ -119,10 +119,14 @@ class ConversationStore:
                 (json.dumps(messages), prompt_id, datetime.now(UTC).isoformat(), conversation_id),
             )
 
-    def save_facts(self, conversation_id: str, fact_ids: list[str]) -> None:
-        """Replace the ids of the facts the patient has revealed, in reveal order."""
+    def save_facts(self, conversation_id: str, facts: list[dict]) -> None:
+        """Replace the revealed facts: `{"id", "asked"}` in reveal order.
+
+        Conversations saved before `asked` existed hold plain ids; readers treat
+        those as asked (see FactTracker).
+        """
         with self._connect() as db:
             db.execute(
                 "UPDATE conversations SET facts = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(fact_ids), datetime.now(UTC).isoformat(), conversation_id),
+                (json.dumps(facts), datetime.now(UTC).isoformat(), conversation_id),
             )

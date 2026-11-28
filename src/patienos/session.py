@@ -31,7 +31,8 @@ class PatientSession:
     user_id: str | None = None
     conversation_id: str | None = None
     history: list[dict] = field(default_factory=list)  # stored transcript to resume from
-    unlocked_facts: list[str] = field(default_factory=list)  # fact ids revealed so far
+    # Facts revealed so far: {"id", "asked"} (plain ids in older conversations).
+    unlocked_facts: list = field(default_factory=list)
 
 
 def build_session(

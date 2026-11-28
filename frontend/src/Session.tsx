@@ -97,12 +97,12 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
             {c.messages.map((m) => (
               <li key={m.id} className={`msg msg-${m.role}`}>
                 <span className="bubble">{m.text || "…"}</span>
-                {m.revealed.length > 0 && (
-                  <span className="found-note">
-                    <UnlockIcon />
-                    Found: {m.revealed.map((f) => shortText(f.text)).join(" · ")}
-                  </span>
-                )}
+                <RevealNote label="Found" facts={m.revealed.filter((f) => f.asked)} />
+                <RevealNote
+                  label="Told unprompted"
+                  facts={m.revealed.filter((f) => !f.asked)}
+                  volunteered
+                />
               </li>
             ))}
             {c.interim && (
@@ -177,11 +177,16 @@ function FactMapPanel({ unlocked, newIds }: { unlocked: Fact[]; newIds: string[]
             <h3 className="eyebrow">{category}</h3>
             <ul>
               {facts.map((f) => (
-                <li key={f.id} className={`fact${newIds.includes(f.id) ? " is-new" : ""}`}>
+                <li
+                  key={f.id}
+                  className={`fact${newIds.includes(f.id) ? " is-new" : ""}${f.asked ? "" : " is-volunteered"}`}
+                  title={f.asked ? undefined : "The patient said this without being asked for it"}
+                >
                   <span className="fact-icon">
                     <CheckCircleIcon />
                   </span>
                   <span className="fact-text">{f.text}</span>
+                  {!f.asked && <span className="badge badge-muted">Unprompted</span>}
                   {newIds.includes(f.id) && <span className="badge">New</span>}
                 </li>
               ))}
@@ -233,6 +238,17 @@ function useElapsed(running: boolean): string {
   const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
   const ss = String(seconds % 60).padStart(2, "0");
   return `${mm}:${ss}`;
+}
+
+/** The facts a patient reply revealed, under the reply. */
+function RevealNote({ label, facts, volunteered = false }: { label: string; facts: Fact[]; volunteered?: boolean }) {
+  if (facts.length === 0) return null;
+  return (
+    <span className={`found-note${volunteered ? " is-volunteered" : ""}`}>
+      <UnlockIcon />
+      {label}: {facts.map((f) => shortText(f.text)).join(" · ")}
+    </span>
+  );
 }
 
 /** First sentence of a fact, for the note under a reply. */

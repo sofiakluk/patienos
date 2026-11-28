@@ -1,11 +1,26 @@
-{#- One judge call per patient reply (patienos.facts.FactTracker.update). -#}
+{#- One judge call per patient reply (patienos.facts.FactTracker.update). Lists only facts not yet found. -#}
 <facts>
 {% for f in facts %}
-<fact id="{{ f.id }}">{{ f.text }}</fact>
+<fact id="{{ f.id }}">
+<text>{{ f.text }}</text>
+{% if f.reveal_when %}
+<ask_when>{{ f.reveal_when }}</ask_when>
+{% endif %}
+</fact>
 {% endfor %}
 </facts>
 
+<conversation_so_far>
+{% for m in earlier %}
+{{ "Doctor" if m.role == "user" else "Patient" }}: {{ m.content }}
+{% else %}
+(none: this is the first exchange)
+{% endfor %}
+</conversation_so_far>
+
+<latest_exchange>
 <doctor>{{ doctor }}</doctor>
 <patient>{{ patient }}</patient>
+</latest_exchange>
 
-Which of these facts did the patient's reply reveal? JSON array of ids only.
+Which of these facts has the patient now told completely, with every detail, and did the doctor ask for each? JSON array only.

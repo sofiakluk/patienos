@@ -280,21 +280,38 @@ stream events go to Pipecat as if they came from the SDK.
 ## `facts.py`: fact map
 
 **Purpose.** After every patient reply, a second LLM call (the fact judge, prompt in
-`prompts/fact_tracker_*.j2`) names the case facts the reply revealed. `bot.py` sends
-the result to the browser as an RTVI server message and saves the ids with the
-conversation, so a resume keeps them.
+`prompts/fact_tracker_*.j2`) names the case facts the patient has now told completely
+(every detail, counting earlier replies too), and for each
+one whether the doctor asked for it (the question matched the fact's `reveal_when`)
+or the patient volunteered it. `bot.py` sends the result to the browser as an RTVI
+server message, saves `{"id", "asked"}` with the conversation (so a resume keeps
+them), and traces each check as a `fact_check` evaluator under its turn, at WARNING
+level when a fact was volunteered.
 
 **Guarantees.**
 - Only revealed facts are sent; the facts list and the judge never include
   `instructor_only` (`test_facts.py::test_case_facts_cover_symptoms_and_hidden_facts_but_not_instructor_data`).
 - Ids the judge makes up are dropped; facts already revealed aren't asked about again
-  (`test_parse_ids_keeps_only_known_ids`, `test_tracker_asks_only_about_locked_facts_and_keeps_reveal_order`).
+  (`test_parse_reveals_keeps_only_known_ids_and_reads_asked`, `test_tracker_asks_only_about_locked_facts_and_keeps_reveal_order`).
+- Volunteered hidden facts are marked; presenting symptoms always count as asked
+  (`test_volunteered_facts_are_marked_but_presenting_symptoms_never_are`). The judge
+  sees each hidden fact's `reveal_when` (`test_judge_sees_the_unlock_rule_of_hidden_facts_only`).
+- Conversations saved with plain ids still load, as asked (`test_tracker_loads_old_and_new_saved_formats`).
+- Each check is traced under its turn; a leak is a WARNING
+  (`test_fact_check_is_traced_under_the_turn_and_flags_leaks`).
 - New facts are saved and sent once, after the reply, without blocking the next turn
   (`test_track_facts_sends_and_saves_new_facts_after_a_reply`).
 - Old databases get the `facts` column on open (`test_store_adds_facts_column_to_an_old_database`).
 
 **Limitations.**
-- An LLM judgement: it can miss a reveal or count one that isn't there.
+- An LLM judgement: it can miss a reveal or count one that isn't there, and "asked"
+  is a judgement too.
+- Strict: a fact counts only when the patient has told every detail of it (amounts,
+  how often, since when, doses, reasons), possibly over several replies. A long fact
+  with many details is therefore hard to find; case authors should keep one claim per
+  fact and only the details a student is expected to elicit.
+- The judge reads the whole transcript every reply, so its prompt grows with the
+  consultation.
 - One extra LLM call per reply (set `FACTS_MODEL` to a small model, or
   `FACTS_TRACKING=false` to turn it off).
 - Not checked in a live voice session yet.

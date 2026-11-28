@@ -4,10 +4,14 @@ After every patient reply a second, out-of-band LLM call reads the last
 exchange and names the facts the patient just told the doctor. The patient
 LLM is untouched: this only observes, so it adds no latency to the reply.
 
+The judge also says whether the doctor *asked* for each fact (the question
+matched the fact's `reveal_when`) or the patient volunteered it. Volunteered
+facts are shown as such and are a patient leak, not something the student found.
+
 The frontend gets the revealed facts as an RTVI server message:
 
-    {"type": "facts", "total": 12, "new": ["radiation_left_arm_jaw"],
-     "unlocked": [{"id": ..., "category": ..., "text": ...}, ...]}
+    {"type": "facts", "total": 41, "new": ["mouth_ulcers"],
+     "unlocked": [{"id": ..., "category": ..., "text": ..., "asked": true}, ...]}
 
 `unlocked` is the full list every time (in reveal order), so a client that
 connects late or misses a message is still correct. Facts that are not
@@ -50,6 +54,7 @@ class Fact:
     id: str
     category: str  # a CATEGORY_LABELS key
     text: str
+    reveal_when: str | None = None  # None: a presenting symptom, told freely
 
     def public(self) -> dict:
         return {"id": self.id, "category": CATEGORY_LABELS[self.category], "text": self.text}
@@ -60,33 +65,50 @@ def case_facts(case: PatientCase) -> list[Fact]:
     facts = [
         Fact(s.id, "presenting", s.description) for s in case.presenting_complaint.known_symptoms
     ]
-    facts += [Fact(f.id, f.category, f.fact) for f in case.hidden_facts]
+    facts += [Fact(f.id, f.category, f.fact, f.reveal_when) for f in case.hidden_facts]
     return facts
 
 
-def last_exchange(messages: list[dict]) -> tuple[str, str]:
-    """(doctor lines since the previous reply, last patient reply) from a transcript."""
-    patient, doctor = "", []
-    for m in reversed(messages):
-        if m["role"] == "assistant":
-            if patient:
-                break
-            patient = m["content"]
-        elif patient:
-            doctor.append(m["content"])
-    return "\n".join(reversed(doctor)), patient
+def last_exchange(messages: list[dict]) -> tuple[list[dict], str, str]:
+    """Split a transcript at its last patient reply.
+
+    Returns (the messages before the exchange, the doctor lines since the previous
+    patient reply, the last patient reply). Doctor lines after it are ignored.
+    """
+    replies = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
+    if not replies:
+        return [], "", ""
+    end = start = replies[-1]
+    while start > 0 and messages[start - 1]["role"] != "assistant":
+        start -= 1
+    doctor = "\n".join(m["content"] for m in messages[start:end])
+    return messages[:start], doctor, messages[end]["content"]
 
 
-def parse_ids(reply: str | None, allowed: set[str]) -> list[str]:
-    """The fact ids in the judge's reply, ignoring anything it made up."""
+def parse_reveals(reply: str | None, allowed: set[str]) -> list[tuple[str, bool]]:
+    """(fact id, asked) pairs from the judge's reply, ignoring ids it made up.
+
+    The judge answers `[{"id": ..., "asked": true|false}]`. A bare id, or an
+    object without `asked`, counts as asked.
+    """
     match = re.search(r"\[.*?\]", reply or "", re.DOTALL)
     if not match:
         return []
     try:
-        ids = json.loads(match.group(0))
+        items = json.loads(match.group(0))
     except json.JSONDecodeError:
         return []
-    return [i for i in ids if isinstance(i, str) and i in allowed]
+    reveals: list[tuple[str, bool]] = []
+    seen: set[str] = set()
+    for item in items:
+        if isinstance(item, dict):
+            fact_id, asked = item.get("id"), item.get("asked") is not False
+        else:
+            fact_id, asked = item, True
+        if isinstance(fact_id, str) and fact_id in allowed and fact_id not in seen:
+            seen.add(fact_id)
+            reveals.append((fact_id, asked))
+    return reveals
 
 
 def create_fact_llm(settings: Settings) -> LLMService:
@@ -98,29 +120,54 @@ def create_fact_llm(settings: Settings) -> LLMService:
 
 
 class FactTracker:
-    def __init__(self, case: PatientCase, llm: LLMService, unlocked: Iterable[str] = ()):
+    def __init__(self, case: PatientCase, llm: LLMService, unlocked: Iterable = ()):
         self.facts = case_facts(case)
         self._by_id = {f.id: f for f in self.facts}
         self._llm = llm
-        self.unlocked: list[str] = [i for i in unlocked if i in self._by_id]
+        self.unlocked: list[str] = []  # reveal order
+        self.volunteered: set[str] = set()  # told without the doctor asking
+        for item in unlocked:  # stored as {"id", "asked"}; older conversations: plain ids
+            fact_id, asked = (item, True) if isinstance(item, str) else (item.get("id"), item.get("asked", True))
+            if fact_id in self._by_id and fact_id not in self.unlocked:
+                self.unlocked.append(fact_id)
+                if not asked:
+                    self.volunteered.add(fact_id)
+
+    def saved(self) -> list[dict]:
+        """What the store keeps: revealed facts in order, and whether each was asked for."""
+        return [{"id": i, "asked": i not in self.volunteered} for i in self.unlocked]
 
     def message(self, new: Iterable[str] = ()) -> dict:
         return {
             "type": "facts",
             "total": len(self.facts),
             "new": list(new),
-            "unlocked": [self._by_id[i].public() for i in self.unlocked],
+            "unlocked": [
+                {**self._by_id[i].public(), "asked": i not in self.volunteered}
+                for i in self.unlocked
+            ],
         }
 
-    async def update(self, doctor: str, patient: str) -> list[str]:
-        """Ask the judge which still-hidden facts this exchange revealed. Returns their ids."""
+    async def update(self, doctor: str, patient: str, earlier: list[dict] = ()) -> list[str]:
+        """Ask the judge which still-hidden facts are now told completely. Returns their ids.
+
+        `earlier` is the transcript before this exchange: details told over several
+        replies add up.
+        """
         locked = [f for f in self.facts if f.id not in self.unlocked]
         if not locked or not patient.strip():
             return []
-        prompt = render("fact_tracker_turn.j2", facts=locked, doctor=doctor, patient=patient)
+        prompt = render(
+            "fact_tracker_turn.j2", facts=locked, earlier=earlier, doctor=doctor, patient=patient
+        )
         reply = await self._llm.run_inference(
             LLMContext(messages=[{"role": "user", "content": prompt}])
         )
-        new = parse_ids(reply, {f.id for f in locked})
-        self.unlocked += [i for i in new if i not in self.unlocked]
+        new = []
+        for fact_id, asked in parse_reveals(reply, {f.id for f in locked}):
+            self.unlocked.append(fact_id)
+            # Presenting symptoms are told freely by design, so they always count.
+            if not asked and self._by_id[fact_id].reveal_when:
+                self.volunteered.add(fact_id)
+            new.append(fact_id)
         return new

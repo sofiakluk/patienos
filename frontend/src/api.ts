@@ -25,7 +25,13 @@ export type Conversation = {
 };
 
 /** A fact the patient has revealed. Unrevealed facts never reach the browser. */
-export type Fact = { id: string; category: string; text: string };
+export type Fact = {
+  id: string;
+  category: string;
+  text: string;
+  /** false: the patient told it without being asked (it doesn't count as found). */
+  asked: boolean;
+};
 
 /** RTVI server message the bot sends after each reply that revealed something. */
 export type FactsMessage = { type: "facts"; total: number; new: string[]; unlocked: Fact[] };

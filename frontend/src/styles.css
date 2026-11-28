@@ -185,6 +185,10 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   animation: fact-in 0.35s ease;
 }
 .fact.is-new { border-color: var(--blue); }
+/* Told without being asked: shown, but not as something the student found. */
+.fact.is-volunteered { background: var(--bg); border: 1.5px dashed var(--line); }
+.fact.is-volunteered .fact-icon, .fact.is-volunteered .fact-text { color: var(--muted); }
+.badge-muted { background: var(--bg); color: var(--muted); }
 .fact-icon { color: var(--blue); display: inline-flex; flex-shrink: 0; margin-top: 1px; }
 .fact-text { flex-grow: 1; font-size: 14px; line-height: 1.35; color: var(--blue-ink); }
 
@@ -221,6 +225,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   font-size: 12px; font-weight: 600; color: var(--blue-ink);
 }
 .found-note svg { color: var(--blue); flex-shrink: 0; }
+.found-note.is-volunteered svg { color: var(--muted); }
 
 .composer { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--line); }
 .composer-field { flex-grow: 1; min-width: 0; }

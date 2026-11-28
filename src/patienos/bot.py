@@ -15,8 +15,11 @@ Run with:  uv run patienos  (then open http://localhost:7860/client)
 from __future__ import annotations
 
 import asyncio
+import json
 
 from loguru import logger
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -99,33 +102,58 @@ def persist_transcript(assistant_aggregator, context: LLMContext, store, session
     return save
 
 
-def track_facts(assistant_aggregator, context: LLMContext, tracker: FactTracker, send, save):
+def track_facts(
+    assistant_aggregator, context: LLMContext, tracker: FactTracker, send, save, turn_context=None
+):
     """After every patient reply, find the facts it revealed and send the fact map.
 
     Runs in the background so the next turn never waits for the judge. One check
     at a time, so the unlocked list stays in order. `send` posts an RTVI server
-    message, `save` stores the unlocked ids.
+    message, `save` stores `tracker.saved()`. `turn_context()` returns the current
+    turn's span context: each check is traced under that turn as a `fact_check`
+    evaluator, at WARNING level when the patient volunteered a fact.
     """
     lock = asyncio.Lock()
     tasks: set[asyncio.Task] = set()
+    tracer = trace.get_tracer("patienos.facts")
 
-    async def check(doctor: str, patient: str):
+    async def check(doctor: str, patient: str, earlier: list[dict], parent: SpanContext | None):
         async with lock:
-            try:
-                new = await tracker.update(doctor, patient)
-            except Exception:  # noqa: BLE001 - a failed check must not end the call
-                logger.exception("Fact check failed")
-                return
+            with tracer.start_as_current_span(
+                "fact_check",
+                context=trace.set_span_in_context(NonRecordingSpan(parent)) if parent else None,
+                attributes={
+                    "langfuse.observation.type": "evaluator",
+                    "langfuse.observation.input": json.dumps({"doctor": doctor, "patient": patient}),
+                },
+            ) as span:
+                try:
+                    new = await tracker.update(doctor, patient, earlier)
+                except Exception as e:  # noqa: BLE001 - a failed check must not end the call
+                    logger.exception("Fact check failed")
+                    span.record_exception(e)
+                    span.set_attribute("langfuse.observation.level", "ERROR")
+                    return
+                volunteered = [i for i in new if i in tracker.volunteered]
+                span.set_attribute(
+                    "langfuse.observation.output",
+                    json.dumps([{"id": i, "asked": i not in tracker.volunteered} for i in new]),
+                )
+                span.set_attribute("langfuse.observation.metadata.volunteered", volunteered)
+                if volunteered:  # a leak: the patient said a hidden fact nobody asked for
+                    span.set_attribute("langfuse.observation.level", "WARNING")
             if new:
-                logger.info(f"Facts revealed: {new}")
-                save(tracker.unlocked)
+                logger.info(f"Facts revealed: {new} (volunteered: {volunteered})")
+                save(tracker.saved())
                 await send(tracker.message(new))
 
     @assistant_aggregator.event_handler("on_assistant_turn_stopped")
     async def on_reply(aggregator, message):
-        doctor, patient = last_exchange(transcript(context.get_messages()))
+        earlier, doctor, patient = last_exchange(transcript(context.get_messages()))
         if patient:
-            task = asyncio.create_task(check(doctor, patient))
+            # Read now: the turn may have ended by the time the check runs.
+            parent = turn_context() if turn_context else None
+            task = asyncio.create_task(check(doctor, patient, earlier, parent))
             tasks.add(task)
             task.add_done_callback(tasks.discard)
 
@@ -195,7 +223,12 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             context,
             tracker,
             send=worker.rtvi.send_server_message,
-            save=lambda ids: store.save_facts(session.conversation_id, ids),
+            save=lambda facts: store.save_facts(session.conversation_id, facts),
+            turn_context=(
+                worker.turn_trace_observer.get_current_turn_context
+                if worker.turn_trace_observer
+                else None
+            ),
         )
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))

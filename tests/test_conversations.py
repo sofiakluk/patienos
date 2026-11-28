@@ -58,8 +58,7 @@ def test_listings_show_no_instructor_or_hidden_data(api):
             assert secret.lower() not in text, secret[:60]
         for fact in case.hidden_facts:  # hidden facts appear only once the patient says them
             assert fact.fact.lower() not in text, fact.id
-    for secret in ("acute coronary", "nstemi", "sildenafil", "instructor"):
-        assert secret not in text
+    assert "instructor" not in text
     assert [p["personality_id"] for p in api.get("/api/personalities").json()] == [
         "chatty",
         "distrustful",
@@ -74,7 +73,7 @@ def test_create_list_and_get_conversations(api):
     )
     assert created.status_code == 201
     conv = created.json()
-    assert conv["case_id"] == "acs_chest_pain_template"
+    assert conv["case_id"] == get_settings().default_case
     assert conv["personality_id"] == "shy"
     assert conv["messages"] == [] and conv["message_count"] == 0
     api.post("/api/conversations", json={"user_id": "doc-2"})
