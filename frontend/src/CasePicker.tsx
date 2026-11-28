@@ -126,13 +126,6 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                   <span className="quote">“{selected.opening_statement}”</span>
                 </div>
 
-                <dl className="stats">
-                  <div className="stat">
-                    <dt>Facts to find</dt>
-                    <dd>{selected.fact_count}</dd>
-                  </div>
-                </dl>
-
                 <p className="muted setting">{selected.setting}</p>
 
                 {personalities.length > 0 && (

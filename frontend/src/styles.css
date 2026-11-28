@@ -152,13 +152,6 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   border-radius: 12px; background: var(--bg);
 }
 .quote { font-size: 18px; line-height: 1.45; }
-.stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-.stat {
-  display: flex; flex-direction: column; gap: 4px; padding: 14px;
-  border: 1px solid var(--line); border-radius: 12px;
-}
-.stat dt { font-size: 13px; color: var(--muted); }
-.stat dd { margin: 0; font-family: var(--font-display); font-size: 28px; font-weight: 700; }
 .setting { margin: 0; font-size: 15px; line-height: 1.5; }
 .preview-actions {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
