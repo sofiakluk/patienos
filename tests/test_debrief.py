@@ -8,6 +8,7 @@ from patienos.debrief import (
     Extraction,
     FactJudgement,
     build_extraction_prompt,
+    load_report,
     run_debrief,
     score,
     transcript_from_messages,
@@ -103,7 +104,7 @@ def test_dashboard_renders_and_escapes():
     html = render_dashboard(r)
     critical = r.by_importance[Importance.critical]
     assert f"{critical.uncovered} of {critical.total} uncovered" in html
-    assert "<script>" not in html
+    assert "<script>x" not in html
     assert "not found verbatim" in html
 
 
@@ -115,6 +116,36 @@ async def test_run_debrief_writes_files(tmp_path, monkeypatch):
     settings = Settings(_env_file=None, debriefs_dir=tmp_path)
     r = await run_debrief(settings, CASE, MESSAGES, session_id="abc/1", personality_id="shy")
     assert r and (tmp_path / "abc_1.json").is_file() and (tmp_path / "abc_1.html").is_file()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_report_is_readable_while_the_llm_works(tmp_path, monkeypatch, fails):
+    settings = Settings(_env_file=None, debriefs_dir=tmp_path)
+    seen = []
+
+    async def fake_extract(*_):
+        seen.append(load_report(settings, "s"))
+        if fails:
+            raise RuntimeError("boom")
+        return _extraction()
+
+    monkeypatch.setattr("patienos.debrief.extract", fake_extract)
+    run = run_debrief(settings, CASE, MESSAGES, session_id="s", personality_id="p")
+    if fails:
+        with pytest.raises(RuntimeError):
+            await run
+    else:
+        await run
+
+    (pending,) = seen
+    assert pending.status == "pending" and not pending.facts and pending.ring[0].score is None
+    html = render_dashboard(pending)
+    assert 'data-poll=""' in html and "Your feedback" in html and " uncovered</span>" not in html
+    done = load_report(settings, "s")
+    assert done.status == ("failed" if fails else "ready")
+    html = render_dashboard(done)
+    assert "data-poll=" not in html
+    assert ("couldn't be generated" in html) == fails
 
 
 @pytest.mark.parametrize("messages", [[], [{"role": "user", "content": "hello?"}]])

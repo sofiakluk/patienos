@@ -1,4 +1,4 @@
-"""Renders debrief pages as self-contained HTML (no JS, no build step).
+"""Renders debrief pages as self-contained HTML (no build step).
 
 The look matches the web app in `frontend/` ("Clinical Light": cool grey ground,
 white cards, one blue accent, Space Grotesk headings), so moving from a
@@ -7,7 +7,11 @@ session screen: what was found on the left, the conversation on the right.
 
 The report page is written next to the JSON in `debriefs/` and served by the
 voice server at `/debrief/{session_id}`; the index and "still preparing" pages
-are served at `/debrief` and while the extraction runs.
+are served at `/debrief` and until the call's data is saved.
+
+The page builds itself top to bottom. While the LLM judges the facts
+(`status="pending"`) their places show skeletons; `_JS` polls and swaps the
+`data-live` elements in. All motion is off under `prefers-reduced-motion`.
 """
 
 from __future__ import annotations
@@ -176,11 +180,8 @@ user-select:none;transition:opacity .15s,background .15s}
 .fgrid.mid{stroke-dasharray:3 5}
 .faxis{font:500 12px var(--font);fill:var(--muted)}
 .faxis-link:hover .faxis{fill:var(--blue-ink)}
-.fline{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
-stroke-dasharray:1;stroke-dashoffset:1;animation:fdraw 1.1s cubic-bezier(.3,.7,.2,1) .1s forwards}
+.fline{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .fend{font:600 12.5px var(--font);fill:var(--ink-2)}
-@keyframes fdraw{to{stroke-dashoffset:0}}
-@media (prefers-reduced-motion:reduce){.fline{animation:none;stroke-dashoffset:0}}
 .fcol{position:absolute;top:0;bottom:0}
 .fcol::before{content:"";position:absolute;left:50%;top:4%;bottom:11%;border-left:1px dashed var(--muted);
 opacity:0;transition:opacity .12s}
@@ -213,6 +214,171 @@ font-variant-numeric:tabular-nums}
 .feel-table th:first-child{text-align:left}
 @media (max-width:640px){.ftip{width:200px}.fend{display:none}}
 @media (max-width:900px){.conversation{position:static;max-height:none}}
+
+.feedback{display:flex;flex-direction:column;gap:20px}
+.panel>p{margin:0}
+.skel{display:block;height:12px;border-radius:6px;
+background:linear-gradient(90deg,var(--fill) 30%,#dde4f6 50%,var(--fill) 70%) 0 0/300% 100%}
+.ring-list .skel{width:34px;height:18px;align-self:center}
+.skel-fact{flex-direction:row;align-items:flex-start;gap:10px}
+.skel-fact>.skel{width:18px;height:18px;border-radius:50%;flex-shrink:0}
+.skel-fact div{flex-grow:1;display:flex;flex-direction:column;gap:8px;padding:3px 0}
+.skel-fact div .skel+.skel{width:38%;height:9px}
+.ring-n{font-variant-numeric:tabular-nums}
+.ring-n.wait{fill:var(--blue-soft)}
+.ring circle.sweep{display:none}
+html{overflow-anchor:none}
+.wrap{overflow-x:clip}
+.word{display:inline-block}
+.ring-list li .meter{grid-column:1/-1;display:block;height:4px;margin-top:6px;border-radius:2px;
+background:var(--line);overflow:hidden}
+.meter::after{content:"";display:block;width:var(--v);height:100%;border-radius:2px;background:var(--seg)}
+.burst{fill:none;stroke:var(--blue-soft);stroke-width:5;opacity:0}
+@media screen and (prefers-reduced-motion:no-preference){
+.rise{animation:rise .6s cubic-bezier(.2,.8,.2,1) var(--d,0s) backwards}
+/* title: word by word */
+.intro .eyebrow{animation:slide-left .6s var(--out) backwards}
+.word{animation:word .8s var(--spring) var(--d) backwards}
+.intro .chip{animation:pop-in .5s var(--spring) .55s backwards}
+.intro .chip+.chip{animation-delay:.65s}.intro .chip+.chip+.chip{animation-delay:.75s}
+/* cards are built: they swing up into place and their edge lights up */
+.wrap>.card.rise,.facts .panel.rise,.layout>.card.rise{
+animation:build .95s var(--spring) var(--d,0s) backwards,edge 1.5s ease-out var(--d,0s) backwards}
+/* ring: spins in, empty track first, then slice by slice with its tile */
+.ring .spin{animation:spin 1.8s var(--out) backwards}
+.ring circle.ring-track:not(.wait){animation:arc .6s var(--out) var(--t,0s) backwards}
+.ring circle.arc{animation:arc .75s var(--out) var(--d,0s) backwards,
+pop .55s ease-in-out calc(var(--d,0s) + .55s)}
+.ring-list li.rise{animation:slam .75s var(--spring) var(--d) backwards,
+arrive 1.2s ease-out calc(var(--d) + .35s)}
+.meter::after{animation:grow .9s var(--out) calc(var(--d,0s) + .2s) backwards}
+.burst{transform-origin:0 0;animation:burst 1.1s ease-out var(--d,2.5s)}
+/* chart: grid, legend, then the lines */
+.fgrid{transform-origin:34px 0;animation:gridline .8s var(--out) var(--d,0s) backwards}
+.faxis{animation:fade .6s ease .5s backwards}
+.fchip{animation:pop-in .45s var(--spring) var(--d,0s) backwards}
+/* conversation and facts: each side flies in from its own side, icons stamp on */
+.msg-doctor.rise{transform-origin:100% 100%;animation:from-right .6s var(--spring) var(--d) backwards}
+.msg-patient.rise{transform-origin:0 100%;animation:from-left .6s var(--spring) var(--d) backwards}
+.fact.rise{animation:slide-left .65s var(--spring) var(--d) backwards}
+.fact-icon{animation:stamp .5s var(--spring) calc(var(--d,0s) + .3s) backwards}
+.ring circle.sweep{display:inline;stroke-dashoffset:var(--from);
+animation:sweep 1.2s cubic-bezier(.65,0,.35,1) infinite alternate}
+.ring-list li.arrived{animation:arrive-big 1.6s ease-out}
+.fline{stroke-dasharray:1 2;animation:fdraw 1.7s cubic-bezier(.65,0,.35,1) var(--d,.6s) backwards}
+.fend{animation:slide-left .5s var(--spring) 2.4s backwards}
+.skel{animation:shimmer 1.6s linear infinite}
+.ring-track.wait,.ring-n.wait,.chip .dot{animation:pulse 1.4s ease-in-out infinite}
+.js [data-reveal]:not(.in),.js [data-reveal]:not(.in) *,
+.js [data-reveal]:not(.in) *::after{animation-play-state:paused!important}
+.stalled .skel,.stalled .wait,.stalled .chip .dot{animation:none}
+.stalled .ring circle.sweep{display:none}
+}
+@keyframes rise{from{opacity:0;transform:translateY(var(--y,14px))}}
+:root{--spring:cubic-bezier(.2,1.25,.35,1);--out:cubic-bezier(.16,1,.3,1)}
+@keyframes word{from{opacity:0;transform:translateY(.9em) rotate(6deg);filter:blur(8px)}}
+@keyframes build{from{opacity:0;transform:perspective(1000px) translateY(70px) rotateX(14deg) scale(.94)}}
+@keyframes edge{0%,35%{border-color:var(--blue);box-shadow:0 18px 50px rgba(43,80,214,.22)}}
+@keyframes spin{from{transform:rotate(-200deg) scale(.45);opacity:0}}
+@keyframes pop{50%{stroke-width:33}}
+@keyframes slam{from{opacity:0;transform:translate(70px,18px) scale(.8)}}
+@keyframes grow{from{width:0}}
+@keyframes burst{from{opacity:.8;transform:scale(1)}to{opacity:0;transform:scale(1.36)}}
+@keyframes gridline{from{transform:scaleX(0)}}
+@keyframes pop-in{from{opacity:0;transform:scale(.4)}}
+@keyframes from-right{from{opacity:0;transform:translateX(60px) scale(.7)}}
+@keyframes from-left{from{opacity:0;transform:translateX(-60px) scale(.7)}}
+@keyframes slide-left{from{opacity:0;transform:translateX(-36px)}}
+@keyframes stamp{from{opacity:0;transform:scale(2.6) rotate(-40deg)}}
+@keyframes arrive-big{20%{box-shadow:0 0 0 4px var(--seg),0 12px 34px rgba(43,80,214,.3);transform:scale(1.09)}
+to{box-shadow:0 0 0 4px transparent}}
+@keyframes sweep{to{stroke-dashoffset:var(--to)}}
+@keyframes arrive{20%{box-shadow:0 0 0 3px var(--seg)}to{box-shadow:0 0 0 3px transparent}}
+@keyframes fdraw{from{stroke-dashoffset:1.01}}
+@keyframes fade{from{opacity:0}}
+@keyframes arc{from{stroke-dasharray:0 503}}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:0 0}}
+@keyframes pulse{50%{opacity:.35}}
+"""
+
+# Reveals sections in order as they come into view, counts the scores up, and,
+# while the report is pending, polls for it and swaps the `data-live` parts in.
+_JS = """
+(() => {
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const count = root => still || root.querySelectorAll('[data-count]').forEach(n => {
+  const end = +n.dataset.count, ms = +n.dataset.ms || 750;
+  const t0 = performance.now() + +n.dataset.delay;
+  n.textContent = '0';
+  const tick = t => {
+    const k = Math.min(1, Math.max(0, (t - t0) / ms));
+    n.textContent = Math.round(end * (1 - (1 - k) ** 4));
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
+let free = 0;  // when the next section may start, so they build top to bottom
+const seen = new IntersectionObserver(entries => entries.forEach(e => {
+  if (!e.isIntersecting) return;
+  seen.unobserve(e.target);
+  const now = performance.now();  // never keep an on-screen section blank for long
+  const at = still ? now : Math.max(now, Math.min(free, now + 1800));
+  free = at + +e.target.dataset.reveal;
+  setTimeout(() => { e.target.classList.add('in'); count(e.target); }, at - now);
+}), {rootMargin: '0px 0px -40px 0px'});
+const watch = root => root.querySelectorAll('[data-reveal]').forEach(el => seen.observe(el));
+document.documentElement.classList.add('js');
+watch(document);
+
+const main = document.querySelector('main[data-poll]');
+if (!main) return;
+const until = Date.now() + 180000;
+const poll = async () => {
+  try {
+    const res = await fetch(main.dataset.poll, {cache: 'no-store'});
+    const next = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const status = next.querySelector('main')?.dataset.status;
+    if (res.ok && status && status !== 'pending') {
+      const label = next.getElementById('ring-svg')?.getAttribute('aria-label');
+      if (label) document.getElementById('ring-svg').setAttribute('aria-label', label);
+      const swap = () => {
+        // A reader in the transcript (below the feedback on phones) must not be pushed away.
+        const talk = document.querySelector('.conversation');
+        const top = talk.getBoundingClientRect().top;
+        next.querySelectorAll('[data-live]').forEach(fresh => {
+          const old = document.getElementById(fresh.id);
+          if (!old) return;
+          // The finale: History draws and lights up, then the total counts up. No initial delays.
+          fresh.querySelectorAll('.arc').forEach(a => a.style.setProperty('--d', '.2s'));
+          fresh.querySelectorAll('[data-count]').forEach(n => {
+            n.dataset.delay = n.matches('.ring-n') ? 500 : 200;
+            if (n.matches('.ring-n')) n.dataset.ms = 1100;
+          });
+          fresh.querySelectorAll('.burst').forEach(b => b.style.setProperty('--d', '1.5s'));
+          if (fresh.id === 'tile-content') {
+            fresh.style.setProperty('--d', '0s');
+            if (status === 'ready') fresh.classList.replace('rise', 'arrived');
+          }
+          old.replaceWith(fresh);
+          watch(fresh);
+          count(fresh);
+        });
+        if (top < innerHeight / 3) scrollBy(0, talk.getBoundingClientRect().top - top);
+        main.dataset.status = status;
+      };
+      if (document.startViewTransition && !still) document.startViewTransition(swap);
+      else swap();
+      return;
+    }
+  } catch (e) { /* server busy or restarting: try again */ }
+  if (Date.now() < until) return setTimeout(poll, 1500);
+  main.classList.add('stalled');
+  const note = document.getElementById('wait-note');
+  if (note) note.textContent =
+    'This is taking longer than expected. Reload the page in a little while.';
+};
+setTimeout(poll, 1500);
+})();
 """
 
 _FONTS = (
@@ -299,7 +465,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
     shown = set(sorted(names, key=lambda f: -spread[f])[:4])
 
     grid = "".join(
-        f'<line class="fgrid{" mid" if v in (25, 75) else ""}" x1="{_PL}" x2="{_W - _PR}" '
+        f'<line class="fgrid{" mid" if v in (25, 75) else ""}" style="--d:{v / 250:.2f}s" x1="{_PL}" x2="{_W - _PR}" '
         f'y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
         + (f'<text class="faxis" x="{_PL - 10}" y="{y(v) + 4:.1f}" text-anchor="end">{v}</text>'
            if v in (0, 50, 100) else "")
@@ -313,14 +479,15 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
     ) + f'<text class="faxis" x="{xs[0]:.1f}" y="{_H - 10}" text-anchor="middle">Start</text>'
 
     lines, ends = [], []
-    for f in names:
+    for k, f in enumerate(names):
         pts = [(xs[i], y(val(p, f))) for i, p in enumerate(points)]
         d = f"M{pts[0][0]:.1f},{pts[0][1]:.1f}"
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
             m = (x0 + x1) / 2  # flat tangents at each point: smooth, never overshoots 0-100
             d += f" C{m:.1f},{y0:.1f} {m:.1f},{y1:.1f} {x1:.1f},{y1:.1f}"
         lines.append(
-            f'<path class="fline s-{f}" pathLength="1" stroke="{_FEELING_COLORS[f]}" d="{d}"/>'
+            f'<path class="fline s-{f}" pathLength="1" stroke="{_FEELING_COLORS[f]}" d="{d}" '
+            f'style="--d:{0.6 + k * 0.15:.2f}s"/>'
         )
         ends.append([pts[-1][1], f])
     ends.sort()
@@ -363,10 +530,10 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
         )
 
     chips = "".join(
-        f'<label class="fchip"><input type="checkbox" id="fx-{f}"'
+        f'<label class="fchip" style="--d:{0.25 + k * 0.06:.2f}s"><input type="checkbox" id="fx-{f}"'
         f'{" checked" if f in shown else ""}><i style="background:{_FEELING_COLORS[f]}"></i>'
         f"{f.capitalize()}</label>"
-        for f in names
+        for k, f in enumerate(names)
     )
     toggles = "".join(f".feel:has(#fx-{f}:not(:checked)) .s-{f}{{display:none}}" for f in names)
     head_row = "".join(f"<th>{'Start' if p.turn == 0 else p.turn}</th>" for p in points)
@@ -376,7 +543,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
         + "</tr>"
         for f in names
     )
-    return f"""<section class="card panel feel" aria-labelledby="h-feel"><style>{toggles}</style>
+    return f"""<section class="card panel feel rise" data-reveal="700" aria-labelledby="h-feel"><style>{toggles}</style>
 <div class="feel-head"><div><h2 id="h-feel" class="title-sm">How the patient felt</h2>
 <p class="muted small">Each feeling from 0 to 100 after each of your turns. Hover a turn to see why.</p>
 </div><div class="feel-legend" role="group" aria-label="Feelings shown">{chips}</div></div>
@@ -388,7 +555,7 @@ aria-label="The patient's feelings over the consultation">{grid}{ticks}{"".join(
 </section>"""
 
 
-def _fact(r: FactResult) -> str:
+def _fact(r: FactResult, delay: float = 0) -> str:
     volunteered = r.uncovered and not r.student_quote
     if not r.uncovered:
         state, icon, badge = "is-missed", _CROSS, '<span class="chip chip-red">Missed</span>'
@@ -398,7 +565,7 @@ def _fact(r: FactResult) -> str:
         state, icon, badge = "is-found", _CHECK, ""
     category = CATEGORY_LABELS.get(r.category, r.category)
     parts = [
-        f'<li class="fact {state}"><div class="fact-top"><span class="fact-icon">{icon}</span>',
+        f'<li class="fact {state} rise" style="--d:{delay:.2f}s"><div class="fact-top"><span class="fact-icon">{icon}</span>',
         f'<div class="fact-body"><p class="fact-text">{escape(r.fact)}</p>',
         f'<span class="fact-cat">{escape(category)}</span></div>{badge}</div>',
     ]
@@ -426,36 +593,74 @@ def _fact(r: FactResult) -> str:
     return "\n".join(parts)
 
 
-def _score_ring(segs: list[RingSegment]) -> str:
-    """Donut of equal slices, one per dimension; each slice fills to its score."""
+def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
+    """Donut of equal slices, one per dimension; each slice fills to its score.
+
+    Slices draw in one after another with their tiles. History (and so the total)
+    comes from the LLM: until `status` is "ready" it waits.
+    """
     if not segs:
         return ""
     r, w, c = 80, 22, 2 * math.pi * 80
     slot, gap = c / len(segs), 6
-    arcs = []
+    arcs, items = [], []
     for i, s in enumerate(segs):
         start, length = i * slot + gap / 2, slot - gap
+        delay = 0.55 + i * 0.24
+        llm = s.key == "content"
+        waiting = llm and status == "pending"
+        value = None if llm and status != "ready" else s.score
         dash = lambda n: f'stroke-dasharray="{n:.1f} {c - n:.1f}" stroke-dashoffset="{-start:.1f}"'  # noqa: E731
-        arcs.append(f'<circle class="ring-track" r="{r}" {dash(length)}/>')
-        if s.score:
-            arcs.append(f'<circle class="seg-{s.key}" r="{r}" {dash(length * s.score / 100)}>'
-                        f"<title>{escape(s.label)}: {s.score:.0f}</title></circle>")
-    total = overall_score(segs)
-    items = "".join(
-        f'<li class="{f"seg-{s.key}" if s.score is not None else "na"}"><span class="eyebrow">'
-        f'<i aria-hidden="true"></i>{escape(s.label)}</span>'
-        f'<b>{"–" if s.score is None else f"{s.score:.0f}"}</b>'
-        f'<span class="muted small">{escape(s.detail)}</span></li>'
-        for s in segs
-    )
-    return f"""<section class="card ring" aria-labelledby="h-ring">
-<svg viewBox="-110 -110 220 220" role="img" aria-label="Overall {total or 0:.0f} of 100">
-<g transform="rotate(-90)" fill="none" stroke-width="{w}">{"".join(arcs)}</g>
-<text class="ring-n" text-anchor="middle" y="14">{"–" if total is None else f"{total:.0f}"}</text>
-<text class="ring-sub" text-anchor="middle" y="38">overall</text></svg>
+        arc = (f'<circle class="ring-track{" wait" if waiting else ""}" style="--t:{0.1 + i * 0.07:.2f}s" '
+               f'r="{r}" {dash(length)}/>')
+        if value:
+            arc += (f'<circle class="seg-{s.key} arc" style="--d:{delay:.2f}s" r="{r}" '
+                    f"{dash(length * value / 100)}>"
+                    f"<title>{escape(s.label)}: {value:.0f}</title></circle>")
+        if waiting:
+            dot = 24
+            arc += (f'<circle class="seg-{s.key} sweep" r="{r}" stroke-dasharray="{dot} {c - dot:.1f}" '
+                    f'style="--from:{-start:.1f};--to:{-(start + length - dot):.1f}"/>')
+        arcs.append(f'<g id="arc-{s.key}"{" data-live" if llm else ""}>{arc}</g>')
+        detail = s.detail
+        if waiting:
+            number, detail = '<b class="skel"></b>', "reading the transcript"
+        elif value is None:
+            number = "<b>–</b>"
+            if llm and status == "failed":
+                detail = "feedback unavailable"
+        else:
+            number = f'<b data-count="{value:.0f}" data-delay="{delay * 1000:.0f}">{value:.0f}</b>'
+        state = f"seg-{s.key}" if value is not None or waiting else "na"
+        meter = ("" if value is None else
+                 f'<span class="meter" style="--v:{value:.0f}%" aria-hidden="true"></span>')
+        items.append(
+            f'<li class="{state} rise" style="--d:{delay:.2f}s" id="tile-{s.key}"'
+            f'{" data-live" if llm else ""}>'
+            f'<span class="eyebrow"><i aria-hidden="true"></i>{escape(s.label)}</span>{number}'
+            f'<span class="muted small">{escape(detail)}</span>{meter}</li>'
+        )
+    total = overall_score(segs) if status == "ready" else None
+    sub = "overall"
+    if status == "pending":
+        label, sub = "Overall score is still being worked out", "scoring"
+        number = '<text class="ring-n wait" text-anchor="middle" y="14">···</text>'
+    elif total is None:
+        label = "No overall score"
+        number = '<text class="ring-n" text-anchor="middle" y="14">–</text>'
+    else:
+        label = f"Overall {total:.0f} of 100"
+        number = (f'<text class="ring-n" text-anchor="middle" y="14" data-count="{total:.0f}" '
+                  f'data-delay="550" data-ms="2000">{total:.0f}</text>'
+                  '<circle class="burst" r="80" aria-hidden="true"/>')
+    return f"""<section class="card ring rise" data-reveal="1800" aria-labelledby="h-ring">
+<svg id="ring-svg" viewBox="-110 -110 220 220" role="img" aria-label="{label}">
+<g class="spin"><g transform="rotate(-90)" fill="none" stroke-width="{w}">{"".join(arcs)}</g></g>
+<g id="ring-total" data-live>{number}
+<text class="ring-sub" text-anchor="middle" y="38">{sub}</text></g></svg>
 <div style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
 <h2 id="h-ring" class="title-sm" title="Overall = mean of the measured slices. Voice slices need a voice call.">How it went</h2>
-<ul class="ring-list">{items}</ul>
+<ul class="ring-list">{"".join(items)}</ul>
 </div></section>"""
 
 
@@ -477,28 +682,58 @@ def _voice_line(d: DeliveryTurn | None) -> str:
     return f'<span class="voice">{" · ".join(bits)}</span>' if bits else ""
 
 
-def render_dashboard(report: DebriefReport) -> str:
-    o = report.overall
+def _waiting(report: DebriefReport) -> str:
+    """Stands where the LLM feedback will go (or says why it never will)."""
+    if report.status == "failed":
+        return (
+            '<section class="card panel rise" data-reveal="150" role="status">'
+            """<h2 class="title-sm">Feedback couldn't be generated</h2>"""
+            '<p class="muted small">The fact check failed, so History and the overall score are '
+            "missing. Everything else on this page is complete. The server log has the reason."
+            "</p></section>"
+        )
+    rows = "".join(
+        f'<li class="fact skel-fact rise" style="--d:{0.15 + i * 0.08:.2f}s" aria-hidden="true">'
+        '<span class="skel"></span><div><span class="skel"></span><span class="skel"></span>'
+        "</div></li>"
+        for i in range(min(report.overall.total, 5))
+    )
+    return (
+        '<section class="card panel rise" data-reveal="150" role="status">'
+        '<div class="panel-head"><h2 class="title-sm">Your feedback</h2>'
+        '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>In progress</span>'
+        '</div><p class="muted small" id="wait-note">Checking which of the '
+        f"{report.overall.total} hidden facts you uncovered. The rest of the page is ready to "
+        f'read.</p><ul class="fact-list">{rows}</ul></section>'
+    )
+
+
+def render_dashboard(report: DebriefReport, poll: str = "") -> str:
+    """`poll`: where a pending page looks for the finished report (default: its own URL)."""
     panels = []
-    for imp in Importance:
+    for imp in Importance if report.status == "ready" else []:
         group = [r for r in report.facts if r.importance == imp]
         if not group:
             continue
         # Missed first: that's what the student needs to learn from.
         group.sort(key=lambda r: r.uncovered)
         t = report.by_importance[imp]
-        items = "\n".join(_fact(r) for r in group)
+        items = "\n".join(_fact(r, 0.35 + min(i, 8) * 0.12) for i, r in enumerate(group))
         panels.append(
-            f'<section class="card panel" aria-labelledby="h-{imp.value}">'
+            f'<section class="card panel rise" data-reveal="150" aria-labelledby="h-{imp.value}">'
             f'<div class="panel-head"><h2 id="h-{imp.value}" class="title-sm">'
             f"{_LABELS[imp]} facts</h2>"
             f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></div>'
             f'<ul class="fact-list">{items}</ul></section>'
         )
+    if report.status != "ready":
+        panels.append(_waiting(report))
+    objectives = ""
     if report.learning_objectives:
         items = "".join(f"<li>{escape(x)}</li>" for x in report.learning_objectives)
-        panels.append(
-            '<section class="card panel"><h2 class="title-sm">Learning objectives</h2>'
+        objectives = (
+            '<section class="card panel rise" data-reveal="150">'
+            '<h2 class="title-sm">Learning objectives</h2>'
             f'<ul class="obj">{items}</ul></section>'
         )
 
@@ -506,17 +741,29 @@ def render_dashboard(report: DebriefReport) -> str:
     doctor_turns = [t.index for t in report.transcript if t.speaker == "Doctor"]
     voice = dict(zip(doctor_turns, report.delivery))
     transcript = "\n".join(
-        f'<li class="msg {"msg-doctor" if t.speaker == "Doctor" else "msg-patient"}" id="t{t.index}">'
+        f'<li class="msg {"msg-doctor" if t.speaker == "Doctor" else "msg-patient"} rise" '
+        f'style="--d:{0.35 + min(i, 10) * 0.14:.2f}s" id="t{t.index}">'
         f'<span class="who">{"You" if t.speaker == "Doctor" else "Patient"} · turn {t.index}</span>'
         f'<span class="bubble">{escape(t.text)}</span>{_voice_line(voice.get(t.index))}</li>'
-        for t in report.transcript
+        for i, t in enumerate(report.transcript)
     )
     date = report.created_at[:16].replace("T", " ")
 
-    body = f"""<main class="wrap">
-<div class="intro">
+    judged = (
+        f"Judged by {escape(report.model)}. Counts come from the case's importance labels; "
+        "quotes marked ⚠ could not be matched to the transcript. "
+        if report.status == "ready" else ""
+    )
+    polling = f' data-poll="{escape(poll)}"' if report.status == "pending" else ""
+    title = " ".join(
+        f'<span class="word" style="--d:{0.1 + i * 0.05:.2f}s">{escape(word)}</span>'
+        for i, word in enumerate(report.case_title.split())
+    )
+
+    body = f"""<main class="wrap" data-status="{report.status}"{polling}>
+<div class="intro" data-reveal="550">
 <p class="eyebrow">Session debrief</p>
-<h1 class="display">{escape(report.case_title)}</h1>
+<h1 class="display">{title}</h1>
 <div class="meta">
 <span class="chip">Personality: {escape(report.personality_id)}</span>
 <span class="chip">{len(report.transcript)} turns</span>
@@ -524,15 +771,17 @@ def render_dashboard(report: DebriefReport) -> str:
 </div>
 </div>
 
-{_score_ring(report.ring or ring_scores(report.overall, report.feelings, report.delivery))}
+{_score_ring(report.ring or ring_scores(report.overall, report.feelings, report.delivery),
+             report.status)}
 
 {_feelings_chart(report.feelings, report.transcript)}
 
 <div class="layout">
 <div class="facts">
-{"".join(panels)}
+<div class="feedback" id="feedback" data-live>{"".join(panels)}</div>
+{objectives}
 </div>
-<section class="card conversation" aria-labelledby="conversation-title">
+<section class="card conversation rise" data-reveal="150" aria-labelledby="conversation-title">
 <div class="conversation-head">
 <h2 id="conversation-title" class="title-sm">Conversation</h2>
 <span class="chip">{len(report.transcript)} turns</span>
@@ -541,10 +790,9 @@ def render_dashboard(report: DebriefReport) -> str:
 </section>
 </div>
 
-<p class="footnote">Judged by {escape(report.model)}. Counts come from the case's importance
-labels; quotes marked ⚠ could not be matched to the transcript. Session
-{escape(report.session_id)}.</p>
-</main>"""
+<p class="footnote" id="foot" data-live>{judged}Session {escape(report.session_id)}.</p>
+</main>
+<script>{_JS}</script>"""
     return _page("Session debrief", body)
 
 
@@ -571,7 +819,7 @@ def render_index(sessions: list[str]) -> str:
 
 
 def render_pending() -> str:
-    """Shown while the debrief is still being prepared; reloads itself."""
+    """Shown for the moment before the call's data is saved; reloads itself."""
     body = (
         '<main class="wrap"><div class="card empty">'
         '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>Preparing</span>'
@@ -579,4 +827,4 @@ def render_pending() -> str:
         '<p class="muted">This takes a few seconds after the consultation ends. '
         "The page refreshes on its own.</p></div></main>"
     )
-    return _page("Preparing debrief", body, '<meta http-equiv="refresh" content="4">')
+    return _page("Preparing debrief", body, '<meta http-equiv="refresh" content="1">')
