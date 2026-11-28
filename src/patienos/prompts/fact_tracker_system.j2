@@ -6,5 +6,6 @@ Decide which facts the patient's reply actually told the doctor.
 - A vague or partial answer ("not much, I guess") does not count.
 - What the doctor asked or guessed does not count; only what the patient said.
 - A denial does not reveal a fact.
+- A fact marked detail="true" counts only once the reply gives its specifics: the name of the medicine, what the allergy is to, which relative had what. A vague version ("some tablets for my blood pressure", "an antibiotic, I can't remember which") does not count yet.
 
 Answer with a JSON array of the matching fact ids and nothing else, for example ["fact_a", "fact_b"]. Answer [] if none match.

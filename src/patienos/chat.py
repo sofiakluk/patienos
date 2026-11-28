@@ -4,7 +4,7 @@ Uses the same case/personality loading, system prompt and LLM factory as the
 voice bot, but needs only an LLM key. Handy for iterating on disclosure
 behaviour and prompt wording without STT/TTS in the loop.
 
-    uv run patienos-chat --case acs_chest_pain_template --personality shy
+    uv run patienos-chat --case acs_chest_pain_template --personality shy --persona recall=low
 
 Commands: /prompt (print system prompt), /reset, /quit
 
@@ -27,13 +27,15 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 
 from patienos.config import get_settings
 from patienos.llm import create_llm_service
-from patienos.session import build_session
+from patienos.session import build_session, persona_ids
 from patienos.tracing import init_tracing, session_attributes
 
 
-async def _chat(case_id: str | None, personality_id: str | None) -> None:
+async def _chat(
+    case_id: str | None, personality_id: str | None, persona: dict[str, str]
+) -> None:
     settings = get_settings()
-    session = build_session(settings, case_id, personality_id)
+    session = build_session(settings, case_id, personality_id, persona=persona)
     llm = create_llm_service(settings, session.system_prompt)
     tracing = init_tracing(settings)
     session_id = f"chat-{uuid.uuid4()}"
@@ -41,6 +43,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
 
     print(
         f"Case: {session.case.title} | Personality: {session.personality.name} "
+        f"| {', '.join(level.name for level in session.persona.values())} "
         f"| prompt {session.prompt_id} | LLM {settings.llm_provider}:{settings.llm_model}"
         f"{f' | session {session_id}' if tracing else ''}\n"
         "You are the doctor. Type /quit to exit.\n"
@@ -53,6 +56,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
             personality_id=session.personality.personality_id,
             prompt_id=session.prompt_id,
             user_id=None,
+            persona=persona_ids(session),
         ),
     ):
         try:
@@ -122,8 +126,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Text chat with the virtual patient")
     parser.add_argument("--case", default=None)
     parser.add_argument("--personality", default=None)
+    parser.add_argument(
+        "--persona",
+        action="append",
+        default=[],
+        metavar="AXIS=LEVEL",
+        help="persona axis level, repeatable, e.g. --persona language=basic --persona recall=low",
+    )
     args = parser.parse_args()
-    asyncio.run(_chat(args.case, args.personality))
+    persona = {}
+    for item in args.persona:
+        axis, sep, level = item.partition("=")
+        if not sep:
+            parser.error(f"--persona expects AXIS=LEVEL, got {item!r}")
+        persona[axis.strip()] = level.strip()
+    asyncio.run(_chat(args.case, args.personality, persona))
 
 
 if __name__ == "__main__":

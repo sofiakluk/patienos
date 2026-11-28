@@ -1,7 +1,7 @@
 {#- One judge call per patient reply (patienos.facts.FactTracker.update). -#}
 <facts>
 {% for f in facts %}
-<fact id="{{ f.id }}">{{ f.text }}</fact>
+<fact id="{{ f.id }}"{% if f.detail %} detail="true"{% endif %}>{{ f.text }}</fact>
 {% endfor %}
 </facts>
 

@@ -29,7 +29,7 @@ from pipecat.services.llm_service import LLMService
 
 from patienos.config import Settings
 from patienos.llm import create_llm_service
-from patienos.models import PatientCase
+from patienos.models import PatientCase, Recall
 from patienos.prompt import render
 
 CATEGORY_LABELS = {
@@ -50,6 +50,9 @@ class Fact:
     id: str
     category: str  # a CATEGORY_LABELS key
     text: str
+    # recall="detail" in the case: only counts once its specifics are said, so a
+    # patient with low recall giving the vague version hasn't revealed it yet.
+    detail: bool = False
 
     def public(self) -> dict:
         return {"id": self.id, "category": CATEGORY_LABELS[self.category], "text": self.text}
@@ -60,7 +63,9 @@ def case_facts(case: PatientCase) -> list[Fact]:
     facts = [
         Fact(s.id, "presenting", s.description) for s in case.presenting_complaint.known_symptoms
     ]
-    facts += [Fact(f.id, f.category, f.fact) for f in case.hidden_facts]
+    facts += [
+        Fact(f.id, f.category, f.fact, detail=f.recall is Recall.detail) for f in case.hidden_facts
+    ]
     return facts
 
 

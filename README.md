@@ -56,7 +56,8 @@ handshake and realtime messages: [`docs/api.md`](docs/api.md); live schema at
 |---|---|
 | `GET /api/cases` | Cases to pick from, with a preview: patient, chief complaint, opening line, setting, `fact_count` (never the hidden or instructor data) |
 | `GET /api/personalities` | `personality_id`, `name`, `description` |
-| `POST /api/conversations` | New conversation: `{case_id?, personality_id?, user_id?}` → `201` with its `id` |
+| `GET /api/persona` | Persona axes (language proficiency, recall) with their levels and defaults |
+| `POST /api/conversations` | New conversation: `{case_id?, personality_id?, persona?, user_id?}` → `201` with its `id` |
 | `GET /api/conversations?user_id=` | Previous conversations, newest first, with `message_count` (no messages) |
 | `GET /api/conversations/{id}` | One conversation with its transcript |
 | `POST /start` | Voice: `{"transport": "webrtc", "body": {"conversation_id": "<id>"}}`. Starts or **resumes** it |
@@ -107,6 +108,34 @@ If the page says "Couldn't load the cases", the backend isn't running. If it say
 **Hot reload while working on the frontend:** keep `uv run patienos` running, then
 `cd frontend && npm run dev` and open `http://localhost:5173/app/`. Vite forwards
 `/api`, `/start` and `/sessions` to port 7860.
+
+## Persona axes: language proficiency and recall
+
+Besides the personality, a conversation picks one level on each **persona axis**.
+The levels follow PatientSim (Kyung et al., NeurIPS 2025), and every combination
+works with every case and personality.
+
+| Axis | Levels (default in bold) | What changes |
+|---|---|---|
+| Language proficiency | basic (CEFR A), intermediate (CEFR B), **advanced (CEFR C)** | Vocabulary, sentence length, grammar, asking the doctor to repeat or explain. Separate from the case's `health_literacy`: a fluent speaker can still not know medical terms. |
+| Medical history recall | low, **high** | With low recall, facts the case marks `"recall": "detail"` are remembered only in their vague version. |
+
+How it works:
+
+- Each axis is a JSON file in `data/persona/` (the level rules the LLM gets and example
+  lines). Adding a level or an axis is a data change.
+- The chosen levels go into the system prompt as a `<persona>` section, so they are
+  part of `prompt_id`. Precedence: `<disclosure_rules>` win over the persona, and the
+  persona wins over the personality's style.
+- **Recall is set per fact.** A case author marks the facts a poor memory affects
+  with `"recall": "detail"` and writes a `"vague"` version: all the patient can say
+  without help. With low recall the patient gives that version and can still recall
+  the full fact if the doctor helps: a specific follow-up, a medication list or
+  packaging, or a relative who'd know. Forgetting never means contradicting the case.
+- The fact map's judge counts a detail fact only once its specifics are said.
+- Choose the levels in the web app's case picker, with `persona` in
+  `POST /api/conversations`, or in the terminal chat:
+  `uv run patienos-chat --persona language=basic --persona recall=low`.
 
 ## Project layout
 
@@ -192,8 +221,11 @@ Langfuse v4 is ingest-only over the legacy API, so read traces in the UI or via
 Copy `data/cases/acs_chest_pain_template.json`. Write `reveal_when` as the
 question topics that should unlock each fact. Mark embarrassing facts
 `"sensitivity": "sensitive"`; the shy personality hedges on those the first
-time. Keep the diagnosis and exam findings in `instructor_only`. Validate with
-`uv run pytest`.
+time. Mark facts a forgetful patient wouldn't remember exactly (medicine names
+and doses, what an allergy was to, which relative had what) `"recall": "detail"`
+and add a `"vague"` version, for example `"He is allergic to some antibiotic, he
+can't remember which."` Keep the diagnosis and exam findings in
+`instructor_only`. Validate with `uv run pytest`.
 
 ## Not verified yet / known gaps
 

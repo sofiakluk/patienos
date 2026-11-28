@@ -87,20 +87,58 @@ presenting symptoms plus the hidden facts.
 
 Any personality works with any case.
 
+### `GET /api/persona`
+
+The persona axes a conversation can set, each with its levels and default. Levels follow
+PatientSim. Every combination works with every case and personality.
+
+```json
+[
+  {
+    "axis_id": "language",
+    "name": "Language proficiency",
+    "description": "How well the patient speaks the consultation language. ...",
+    "default": "advanced",
+    "levels": [
+      { "id": "basic", "name": "Basic (CEFR A)", "description": "Simple words and short phrases; ..." },
+      { "id": "intermediate", "name": "Intermediate (CEFR B)", "description": "..." },
+      { "id": "advanced", "name": "Advanced (CEFR C)", "description": "..." }
+    ]
+  },
+  {
+    "axis_id": "recall",
+    "name": "Medical history recall",
+    "default": "high",
+    "levels": [{ "id": "low", "...": "..." }, { "id": "high", "...": "..." }]
+  }
+]
+```
+
+The rules the patient LLM gets for each level are not returned. They live in
+`data/persona/*.json`.
+
 ### `POST /api/conversations`
 
 Creates an empty conversation. Every field is optional; missing ones fall back to
-`DEFAULT_CASE`, `DEFAULT_PERSONALITY` and no user.
+`DEFAULT_CASE`, `DEFAULT_PERSONALITY`, each axis's default level and no user.
 
 ```json
-{ "case_id": "acs_chest_pain_template", "personality_id": "shy", "user_id": "doc-1" }
+{
+  "case_id": "acs_chest_pain_template",
+  "personality_id": "shy",
+  "persona": { "language": "basic", "recall": "low" },
+  "user_id": "doc-1"
+}
 ```
+
+`persona` maps axis ids to level ids from `GET /api/persona`. Axes you leave out get
+their default, and the stored conversation has every axis filled in.
 
 **201 Created**: a [conversation](#conversation-object) with `messages: []`.
 
 | Status | When |
 |---|---|
-| `404` | Unknown or malformed `case_id` / `personality_id` (for example `"nope"` or `"../x"`). Nothing is stored. |
+| `404` | Unknown or malformed `case_id` / `personality_id` (for example `"nope"` or `"../x"`), or an unknown persona axis or level. Nothing is stored. |
 | `422` | Body isn't JSON, or a field has the wrong type |
 
 A conversation that is never connected stays in the list with `message_count: 0`.
@@ -143,6 +181,7 @@ unknown id.
 | `id` | string (UUID) | Pass it to `/start` as `conversation_id` |
 | `user_id` | string \| null | As given at creation |
 | `case_id`, `personality_id` | string | Fixed for the conversation's lifetime |
+| `persona` | object | Axis id -> level id, every axis filled in, e.g. `{"language": "basic", "recall": "low"}`. Fixed for the conversation's lifetime. |
 | `prompt_id` | string | Hash of the system prompt used on the last save. It changes when the prompt templates change; compare prompt versions in Langfuse with it. |
 | `created_at`, `updated_at` | string | `updated_at` moves on every save |
 | `message_count` | int | Number of entries in `messages` |
@@ -181,7 +220,7 @@ Registers a voice session. The bot itself starts when the WebRTC offer arrives.
 | `body` field | |
 |---|---|
 | `conversation_id` | Start or **resume** this stored conversation: same case and personality, transcript loaded, then the bot waits for the doctor to speak. Recommended. |
-| `case_id`, `personality_id`, `user_id` | Used only when there is no `conversation_id`: a new conversation is created from them (or from the defaults). This is what the prebuilt `/client` page does, so every load of that page adds a row. |
+| `case_id`, `personality_id`, `persona`, `user_id` | Used only when there is no `conversation_id`: a new conversation is created from them (or from the defaults). This is what the prebuilt `/client` page does, so every load of that page adds a row. |
 
 **200**: `{"sessionId": "a1c9fd5f-11c9-4ed4-a894-99a57905797f"}`, plus `iceConfig` and
 `fileUploadUrl` when configured.
@@ -287,6 +326,9 @@ a resumed conversation shows what was already found.
   the browser.
 - The judge runs in the background, so the message arrives a moment after the reply.
 - It's an LLM judgement: it can miss a reveal or count one that isn't there.
+- A fact the case marks `"recall": "detail"` counts only once its specifics are said
+  (the medicine's name, what the allergy is to). A patient with low recall who gives
+  only the vague version hasn't revealed it yet.
 - `FACTS_TRACKING=false` turns it off. `FACTS_MODEL` picks a smaller model for it
   (default: `LLM_MODEL`, same provider).
 

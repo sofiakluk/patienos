@@ -42,7 +42,7 @@ from pipecat.workers.runner import WorkerRunner
 from patienos.config import Settings, get_settings
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
-from patienos.session import PatientSession, session_from_body
+from patienos.session import PatientSession, persona_ids, session_from_body
 from patienos.store import ConversationStore, transcript
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
 
@@ -178,6 +178,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             personality_id=session.personality.personality_id,
             prompt_id=session.prompt_id,
             user_id=session.user_id,
+            persona=persona_ids(session),
         ),
     )
     store = ConversationStore(settings.conversations_db)

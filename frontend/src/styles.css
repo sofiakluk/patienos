@@ -109,6 +109,7 @@ code { font-size: 0.95em; }
 
 fieldset.choice { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset.choice legend { padding: 0; margin-bottom: 8px; }
+.choice-hint { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); }
 
 /* ---- top bar ---- */
 .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }

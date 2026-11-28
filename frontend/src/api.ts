@@ -18,10 +18,23 @@ export type Personality = {
   description: string;
 };
 
+/** A persona axis (language proficiency, medical history recall) and its levels. */
+export type PersonaAxis = {
+  axis_id: string;
+  name: string;
+  description: string;
+  default: string;
+  levels: { id: string; name: string; description: string }[];
+};
+
+/** Axis id -> level id, e.g. { language: "basic", recall: "low" }. */
+export type Persona = Record<string, string>;
+
 export type Conversation = {
   id: string;
   case_id: string;
   personality_id: string;
+  persona: Persona;
 };
 
 /** A fact the patient has revealed. Unrevealed facts never reach the browser. */
@@ -44,10 +57,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const listCases = () => request<CasePreview[]>("/api/cases");
 export const listPersonalities = () => request<Personality[]>("/api/personalities");
-export const createConversation = (case_id: string, personality_id: string) =>
+export const listPersonaAxes = () => request<PersonaAxis[]>("/api/persona");
+export const createConversation = (case_id: string, personality_id: string, persona: Persona) =>
   request<Conversation>("/api/conversations", {
     method: "POST",
-    body: JSON.stringify({ case_id, personality_id }),
+    body: JSON.stringify({ case_id, personality_id, persona }),
   });
 
 export function initials(name: string): string {

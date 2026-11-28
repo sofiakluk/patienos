@@ -12,7 +12,8 @@ patienos/
 ├── .env.example                   every setting, with comments; copy to .env
 ├── data/
 │   ├── cases/*.json               patient cases: WHAT is true about the patient
-│   └── personalities/*.json       personalities: HOW the patient talks
+│   ├── personalities/*.json       personalities: HOW the patient talks
+│   └── persona/*.json             persona axes: language proficiency, history recall
 ├── src/patienos/
 │   ├── __init__.py, __main__.py   `patienos`: voice server entry point
 │   ├── config.py                  settings from env / .env
@@ -120,6 +121,30 @@ sensitive facts, example lines and TTS hints. `resolve()` maps an id to a JSON f
   by code.
 - Only `schema_version: "1.0"`. No migrations, and no published JSON Schema for
   authors.
+
+## Persona axes (`models.py`, `data/persona/`, `prompts/patient_system.j2`)
+
+**Purpose.** Independent dials on how the patient talks and remembers, chosen per
+conversation: language proficiency (basic / intermediate / advanced, CEFR A/B/C) and
+medical history recall (low / high), with PatientSim's levels. `PersonaAxis` and
+`PersonaLevel` validate the JSON; `resolve_persona` fills in defaults; the template
+renders a `<persona>` section and, with low recall, gives facts tagged
+`"recall": "detail"` their `vague` version.
+
+**Guarantees.**
+- The levels are PatientSim's, with defaults advanced and high (`test_persona.py::test_axes_have_the_patientsim_levels`).
+- Unknown axes or levels are rejected; the API answers 404 and stores nothing (`test_resolve_persona_fills_defaults_and_rejects_unknown_ids`, `test_api_lists_axes_and_stores_the_chosen_persona`).
+- All six combinations render distinct prompts without instructor data (`test_every_combination_renders_a_distinct_prompt_without_instructor_data`).
+- Low recall hazes exactly the tagged facts; high recall hazes none (`test_low_recall_gives_detail_facts_their_vague_version`).
+- A resumed conversation keeps its levels and prompt (`test_start_body_persona_and_resume_keep_the_levels`).
+- The fact judge needs a detail fact's specifics (`test_judge_needs_the_specifics_of_detail_facts`).
+
+**Limitations.**
+- The full detail of a hazy fact stays in the prompt so the patient can recall it when
+  helped. Like any hidden fact, the model could still say it too early.
+- Removing an axis or level from `data/persona/` breaks resuming conversations stored
+  with it.
+- Not checked in a live session yet; the level rules may need tuning after listening.
 
 ## `session.py`: start or resume a conversation
 

@@ -3,8 +3,11 @@ import {
   createConversation,
   initials,
   listCases,
+  listPersonaAxes,
   listPersonalities,
   type CasePreview,
+  type Persona,
+  type PersonaAxis,
   type Personality,
 } from "./api";
 import { ArrowIcon, ChevronIcon, KeyboardIcon, Logo, MicIcon } from "./icons";
@@ -16,16 +19,20 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
   const [personalities, setPersonalities] = useState<Personality[]>([]);
   const [caseId, setCaseId] = useState<string | null>(null);
   const [personalityId, setPersonalityId] = useState<string | null>(null);
+  const [axes, setAxes] = useState<PersonaAxis[]>([]);
+  const [persona, setPersona] = useState<Persona>({});
   const [voice, setVoice] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    Promise.all([listCases(), listPersonalities()])
-      .then(([c, p]) => {
+    Promise.all([listCases(), listPersonalities(), listPersonaAxes()])
+      .then(([c, p, a]) => {
         setCases(c);
         setPersonalities(p);
+        setAxes(a);
+        setPersona(Object.fromEntries(a.map((axis) => [axis.axis_id, axis.default])));
         setCaseId(c[0]?.case_id ?? null);
         setPersonalityId(p[0]?.personality_id ?? null);
       })
@@ -39,7 +46,7 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
     setStarting(true);
     setStartError(null);
     try {
-      const conversation = await createConversation(selected.case_id, personalityId);
+      const conversation = await createConversation(selected.case_id, personalityId, persona);
       onStart({ conversationId: conversation.id, preview: selected, voice });
     } catch (e) {
       setStartError(e instanceof Error ? e.message : "Could not start the consultation.");
@@ -147,6 +154,31 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                     </div>
                   </fieldset>
                 )}
+
+                {axes.map((axis) => (
+                  <fieldset key={axis.axis_id} className="choice">
+                    <legend className="label" title={axis.description}>
+                      {axis.name}
+                    </legend>
+                    <div className="pills">
+                      {axis.levels.map((level) => (
+                        <button
+                          key={level.id}
+                          type="button"
+                          className="pill"
+                          aria-pressed={persona[axis.axis_id] === level.id}
+                          title={level.description}
+                          onClick={() => setPersona((cur) => ({ ...cur, [axis.axis_id]: level.id }))}
+                        >
+                          {level.name}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="choice-hint">
+                      {axis.levels.find((l) => l.id === persona[axis.axis_id])?.description}
+                    </span>
+                  </fieldset>
+                ))}
 
                 <div className="preview-actions">
                   <fieldset className="choice">

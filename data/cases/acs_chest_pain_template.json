@@ -56,6 +56,8 @@
       "fact": "Two years ago his GP said he had high blood pressure and prescribed ramipril, five milligrams once a day. He stopped taking it about six months ago because he felt fine and it gave him a dry cough. He has not told his GP.",
       "reveal_when": "The doctor asks about medical conditions or past illnesses, blood pressure, regular medicines, or whether he takes his medicines as prescribed.",
       "sensitivity": "sensitive",
+      "recall": "detail",
+      "vague": "A couple of years ago his doctor said his blood pressure was a bit high and gave him some tablets, one a day. He can't remember what they were called or the dose. He stopped taking them a while ago.",
       "importance": "critical"
     },
     {
@@ -64,6 +66,8 @@
       "fact": "Occasionally takes sildenafil (Viagra) that he bought online without a prescription. He took a fifty milligram tablet last night at about ten pm.",
       "reveal_when": "Only when the doctor asks specifically about erection problems or sexual health, about medicines bought online or without a prescription, or explicitly about 'any other tablets at all, including ones not from your doctor'. A general question about medicines is NOT enough.",
       "sensitivity": "sensitive",
+      "recall": "detail",
+      "vague": "Now and then he takes a pill 'for the bedroom' that he got online. He can't remember what it's called or how strong it is. He thinks he took one last night.",
       "importance": "critical"
     },
     {
@@ -71,6 +75,8 @@
       "category": "family",
       "fact": "His father died of a heart attack at fifty-four. His older brother had 'a stent put in' at sixty.",
       "reveal_when": "The doctor asks about family history, illnesses in the family, or about his parents or siblings.",
+      "recall": "detail",
+      "vague": "His dad had heart trouble and died fairly young, and his brother had something done to his heart. He isn't sure of the details or ages.",
       "importance": "relevant"
     },
     {
@@ -86,6 +92,8 @@
       "category": "allergy",
       "fact": "Allergic to penicillin. As a child he got an itchy rash all over from it.",
       "reveal_when": "The doctor asks about allergies or reactions to medicines.",
+      "recall": "detail",
+      "vague": "He is allergic to some antibiotic: as a child he came out in a rash. He can't remember which one.",
       "importance": "relevant"
     },
     {

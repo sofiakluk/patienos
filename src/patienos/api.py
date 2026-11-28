@@ -2,7 +2,8 @@
 
     GET  /api/cases                         pick a case
     GET  /api/personalities                 pick a personality
-    POST /api/conversations                 new conversation  {case_id?, personality_id?, user_id?}
+    GET  /api/persona                       persona axes and their levels (language, recall)
+    POST /api/conversations                 new conversation  {case_id?, personality_id?, user_id?, persona?}
     GET  /api/conversations?user_id=...     previous conversations, newest first
     GET  /api/conversations/{id}            one conversation with its transcript
 
@@ -23,7 +24,7 @@ from pydantic import BaseModel
 
 from patienos.config import Settings, get_settings
 from patienos.facts import case_facts
-from patienos.models import load_case, load_personality
+from patienos.models import load_case, load_persona_axes, load_personality
 from patienos.session import start_conversation
 from patienos.store import ConversationStore
 
@@ -34,6 +35,7 @@ class NewConversation(BaseModel):
     case_id: str | None = None
     personality_id: str | None = None
     user_id: str | None = None
+    persona: dict[str, str] | None = None  # axis id -> level id; missing axes use defaults
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -78,13 +80,32 @@ def list_personalities(settings: SettingsDep) -> list[dict]:
     return out
 
 
+@router.get("/persona")
+def list_persona_axes(settings: SettingsDep) -> list[dict]:
+    """The persona axes a conversation can set, each with its levels and default."""
+    return [
+        {
+            "axis_id": axis.axis_id,
+            "name": axis.name,
+            "description": axis.description,
+            "default": axis.default,
+            "levels": [
+                {"id": lv.id, "name": lv.name, "description": lv.description} for lv in axis.levels
+            ],
+        }
+        for axis in load_persona_axes(settings.persona_dir)
+    ]
+
+
 @router.post("/conversations", status_code=201)
 def create_conversation(
     body: NewConversation, settings: SettingsDep, store: StoreDep
 ) -> dict:
     try:
-        return start_conversation(settings, store, body.case_id, body.personality_id, body.user_id)
-    except (ValueError, FileNotFoundError) as e:  # unknown or malformed id
+        return start_conversation(
+            settings, store, body.case_id, body.personality_id, body.user_id, body.persona
+        )
+    except (ValueError, FileNotFoundError) as e:  # unknown or malformed id, axis or level
         raise HTTPException(404, str(e)) from None
 
 

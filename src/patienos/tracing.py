@@ -107,7 +107,13 @@ def init_tracing(settings: Settings) -> bool:
 
 
 def session_attributes(
-    *, session_id: str, case_id: str, personality_id: str, prompt_id: str, user_id: str | None
+    *,
+    session_id: str,
+    case_id: str,
+    personality_id: str,
+    prompt_id: str,
+    user_id: str | None,
+    persona: dict[str, str] | None = None,
 ) -> dict:
     """Attributes for the root `conversation` span, in the keys Langfuse maps.
 
@@ -122,6 +128,9 @@ def session_attributes(
         "langfuse.trace.metadata.personality_id": personality_id,
         "langfuse.trace.metadata.prompt_id": prompt_id,
     }
+    for axis, level in (persona or {}).items():  # e.g. tag "language:basic"
+        attrs["langfuse.trace.tags"].append(f"{axis}:{level}")
+        attrs[f"langfuse.trace.metadata.persona_{axis}"] = level
     if user_id:
         attrs["langfuse.user.id"] = user_id
     return attrs

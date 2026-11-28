@@ -32,6 +32,18 @@ class Sensitivity(StrEnum):
     sensitive = "sensitive"
 
 
+class Recall(StrEnum):
+    """How a fact survives a poor memory (persona axis "recall").
+
+    `core` is remembered at every recall level. `detail` is the kind of thing a
+    patient with low recall can't produce on demand: medicine names and doses,
+    what an allergy was to, which relative had what.
+    """
+
+    core = "core"
+    detail = "detail"
+
+
 class Importance(StrEnum):
     """Teaching relevance of a fact. Instructor-facing only; never shown to the LLM."""
 
@@ -77,7 +89,18 @@ class HiddenFact(_Strict):
     fact: str
     reveal_when: str = Field(description="Which kinds of doctor questions unlock this fact.")
     sensitivity: Sensitivity = Sensitivity.normal
+    recall: Recall = Recall.core
+    vague: str | None = Field(
+        default=None,
+        description="For recall='detail': all a patient with low recall can say without help.",
+    )
     importance: Importance = Importance.relevant  # instructor-only
+
+    @model_validator(mode="after")
+    def _vague_only_for_details(self) -> HiddenFact:
+        if self.vague and self.recall is not Recall.detail:
+            raise ValueError(f"fact {self.id!r}: 'vague' needs \"recall\": \"detail\"")
+        return self
 
 
 class InstructorOnly(_Strict):
@@ -147,6 +170,51 @@ class Personality(_Strict):
 
 
 # --------------------------------------------------------------------------- #
+# Persona axes (language proficiency, medical history recall, ...)
+# --------------------------------------------------------------------------- #
+
+
+class PersonaLevel(_Strict):
+    """One level of a persona axis, e.g. language proficiency "basic"."""
+
+    id: str
+    name: str
+    description: str = Field(description="One line for people choosing the level.")
+    rules: list[str] = Field(min_length=1, description="What the patient LLM is told.")
+    example_lines: list[str] = []
+    # Recall axis: facts marked recall="detail" are given in their vague version.
+    forgets_details: bool = False
+
+
+class PersonaAxis(_Strict):
+    """An independent dial on how the patient talks or remembers. Any level of any
+    axis combines with any case, personality and level of another axis."""
+
+    axis_id: str
+    name: str
+    description: str
+    default: str
+    levels: list[PersonaLevel] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _levels_ok(self) -> PersonaAxis:
+        ids = [level.id for level in self.levels]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"axis {self.axis_id!r}: duplicate level ids")
+        if self.default not in ids:
+            raise ValueError(f"axis {self.axis_id!r}: default {self.default!r} is not a level")
+        return self
+
+    def level(self, level_id: str) -> PersonaLevel:
+        for level in self.levels:
+            if level.id == level_id:
+                return level
+        raise ValueError(
+            f"unknown {self.axis_id} level {level_id!r}. Available: {[lv.id for lv in self.levels]}"
+        )
+
+
+# --------------------------------------------------------------------------- #
 # Loading
 # --------------------------------------------------------------------------- #
 
@@ -162,6 +230,26 @@ def load_case(path: Path) -> PatientCase:
 
 def load_personality(path: Path) -> Personality:
     return Personality.model_validate(_load_json(path))
+
+
+def load_persona_axes(directory: Path) -> list[PersonaAxis]:
+    """Every axis in `directory` (one JSON file each), in file-name order."""
+    axes = [PersonaAxis.model_validate(_load_json(p)) for p in sorted(directory.glob("*.json"))]
+    ids = [a.axis_id for a in axes]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate persona axis ids in {directory}")
+    return axes
+
+
+def resolve_persona(
+    axes: list[PersonaAxis], choice: dict[str, str] | None
+) -> dict[str, PersonaLevel]:
+    """Map `{"language": "basic"}` to a level per axis; axes left out get their default."""
+    choice = dict(choice or {})
+    unknown = set(choice) - {a.axis_id for a in axes}
+    if unknown:
+        raise ValueError(f"unknown persona axes {sorted(unknown)}. Available: {[a.axis_id for a in axes]}")
+    return {a.axis_id: a.level(choice.get(a.axis_id) or a.default) for a in axes}
 
 
 def resolve(directory: Path, name: str) -> Path:

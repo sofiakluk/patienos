@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     user_id        TEXT,
     case_id        TEXT NOT NULL,
     personality_id TEXT NOT NULL,
+    persona        TEXT NOT NULL DEFAULT '{}',
     prompt_id      TEXT NOT NULL,
     messages       TEXT NOT NULL DEFAULT '[]',
     facts          TEXT NOT NULL DEFAULT '[]',
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS conversations (
 )
 """
 _SUMMARY = (
-    "id, user_id, case_id, personality_id, prompt_id, created_at, updated_at, "
+    "id, user_id, case_id, personality_id, persona, prompt_id, created_at, updated_at, "
     "json_array_length(messages) AS message_count"
 )
 
@@ -58,6 +59,12 @@ def transcript(messages: list[Any]) -> list[dict[str, str]]:
     return out
 
 
+def _decoded(row: sqlite3.Row) -> dict:
+    conversation = dict(row)
+    conversation["persona"] = json.loads(conversation["persona"])
+    return conversation
+
+
 class ConversationStore:
     def __init__(self, path: Path):
         self._path = path
@@ -65,9 +72,12 @@ class ConversationStore:
         with self._connect() as db:
             db.execute(_SCHEMA)
             # Databases created before the fact map have no `facts` column yet.
+            # Databases from before the fact map / persona axes lack those columns.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(conversations)")}
             if "facts" not in columns:
                 db.execute("ALTER TABLE conversations ADD COLUMN facts TEXT NOT NULL DEFAULT '[]'")
+            if "persona" not in columns:
+                db.execute("ALTER TABLE conversations ADD COLUMN persona TEXT NOT NULL DEFAULT '{}'")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)
@@ -75,15 +85,31 @@ class ConversationStore:
         return db
 
     def create(
-        self, *, case_id: str, personality_id: str, prompt_id: str, user_id: str | None
+        self,
+        *,
+        case_id: str,
+        personality_id: str,
+        prompt_id: str,
+        user_id: str | None,
+        persona: dict[str, str] | None = None,
     ) -> dict:
+        """`persona` maps axis id -> level id, e.g. {"language": "basic", "recall": "low"}."""
         now = datetime.now(UTC).isoformat()
         conversation_id = str(uuid.uuid4())
         with self._connect() as db:
             db.execute(
-                "INSERT INTO conversations (id, user_id, case_id, personality_id, prompt_id,"
-                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (conversation_id, user_id, case_id, personality_id, prompt_id, now, now),
+                "INSERT INTO conversations (id, user_id, case_id, personality_id, persona,"
+                " prompt_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conversation_id,
+                    user_id,
+                    case_id,
+                    personality_id,
+                    json.dumps(persona or {}),
+                    prompt_id,
+                    now,
+                    now,
+                ),
             )
         return self.get(conversation_id)
 
@@ -95,7 +121,7 @@ class ConversationStore:
             ).fetchone()
         if row is None:
             return None
-        conversation = dict(row)
+        conversation = _decoded(row)
         conversation["messages"] = json.loads(conversation["messages"])
         conversation["facts"] = json.loads(conversation["facts"])
         return conversation
@@ -108,7 +134,7 @@ class ConversationStore:
             query += " WHERE user_id = ?"
             args = (user_id,)
         with self._connect() as db:
-            return [dict(r) for r in db.execute(query + " ORDER BY updated_at DESC", args)]
+            return [_decoded(r) for r in db.execute(query + " ORDER BY updated_at DESC", args)]
 
     def save_messages(self, conversation_id: str, messages: list[dict], prompt_id: str) -> None:
         """Replace the transcript. `prompt_id` records the prompt version used last."""
