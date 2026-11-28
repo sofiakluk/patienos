@@ -59,7 +59,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
             prompt_id=session.prompt_id,
             user_id=None,
         ),
-    ):
+    ) as conversation:
         try:
             context = await _repl(llm, session, tracer, settings.llm_model, session_id)
         finally:
@@ -76,10 +76,14 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                trace_parent=trace.set_span_in_context(conversation),
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
             print(f"(debrief failed: {e})")
             return
+        finally:
+            if tracing:
+                trace.get_tracer_provider().force_flush()  # the debrief spans, before exit
         if report:
             o = report.overall
             per = ", ".join(

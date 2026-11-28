@@ -236,9 +236,16 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
 
+    # The conversation span's context, so the post-call debrief joins this trace.
+    conversation_trace: dict = {}
+
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi):
         logger.info("Client ready - waiting for the doctor to start the consultation")
+        # shortcut: Pipecat has no public getter and clears it when the call ends;
+        # use one if a Pipecat upgrade adds it.
+        if ctx := getattr(worker, "_tracing_context", None):
+            conversation_trace["ctx"] = ctx.get_conversation_context()
         if tracker:  # the fact map so far, also after a resume
             await rtvi.send_server_message(tracker.message())
 
@@ -261,6 +268,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                trace_parent=conversation_trace.get("ctx"),
             )
             if report:
                 logger.info(f"Debrief ready: /debrief/{session_id}")
