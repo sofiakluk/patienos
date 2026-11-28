@@ -1,0 +1,118 @@
+"""Text-only console chat with the virtual patient.
+
+Uses the same case/personality loading, system prompt and LLM factory as the
+voice bot, but needs only an LLM key. Handy for iterating on disclosure
+behaviour and prompt wording without STT/TTS in the loop.
+
+    uv run patienos-chat --case acs_chest_pain_template --personality shy
+
+Commands: /prompt (print system prompt), /reset, /quit
+
+With Langfuse configured, each run is one `conversation` trace (same session
+attributes as the voice bot) with a `turn` span per exchange.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import uuid
+
+from dotenv import load_dotenv
+from opentelemetry import trace
+from pipecat.processors.aggregators.llm_context import LLMContext
+
+from patienos.config import get_settings
+from patienos.llm import create_llm_service
+from patienos.session import build_session
+from patienos.tracing import init_tracing, session_attributes
+
+
+async def _chat(case_id: str | None, personality_id: str | None) -> None:
+    settings = get_settings()
+    session = build_session(settings, case_id, personality_id)
+    llm = create_llm_service(settings, session.system_prompt)
+    tracing = init_tracing(settings)
+    session_id = f"chat-{uuid.uuid4()}"
+    tracer = trace.get_tracer("patienos.chat")
+
+    print(
+        f"Case: {session.case.title} | Personality: {session.personality.name} "
+        f"| prompt {session.prompt_id} | LLM {settings.llm_provider}:{settings.llm_model}"
+        f"{f' | session {session_id}' if tracing else ''}\n"
+        "You are the doctor. Type /quit to exit.\n"
+    )
+    with tracer.start_as_current_span(
+        "conversation",
+        attributes=session_attributes(
+            session_id=session_id,
+            case_id=session.case.case_id,
+            personality_id=session.personality.personality_id,
+            prompt_id=session.prompt_id,
+            user_id=None,
+        ),
+    ):
+        try:
+            await _repl(llm, session, tracer, settings.llm_model, session_id)
+        finally:
+            if tracing:
+                # The batch exporter would drop unsent spans when the process exits.
+                trace.get_tracer_provider().force_flush()
+
+
+async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
+    context = LLMContext()
+    turn = 0
+    while True:
+        try:
+            text = (await asyncio.to_thread(input, "doctor> ")).strip()
+        except EOFError:
+            break
+        if not text:
+            continue
+        if text == "/quit":
+            break
+        if text == "/prompt":
+            print(session.system_prompt)
+            continue
+        if text == "/reset":
+            context = LLMContext()
+            print("(conversation reset)")
+            continue
+
+        turn += 1
+        context.add_message({"role": "user", "content": text})
+        with tracer.start_as_current_span(
+            "turn",
+            attributes={
+                "turn.number": turn,
+                "langfuse.session.id": session_id,
+                "gen_ai.request.model": model,
+                "langfuse.observation.input": json.dumps(context.get_messages()),
+            },
+        ) as span:
+            try:
+                reply = await llm.run_inference(context) or ""
+            except Exception as e:  # noqa: BLE001 - surface API/auth errors and keep the session alive
+                context.set_messages(context.get_messages()[:-1])
+                span.record_exception(e)
+                span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
+                print(f"(LLM error: {e})\n")
+                continue
+            span.set_attribute("langfuse.observation.output", reply)
+        context.add_message({"role": "assistant", "content": reply})
+        print(f"patient> {reply}\n")
+
+
+def main() -> None:
+    load_dotenv(override=True)
+    parser = argparse.ArgumentParser(description="Text chat with the virtual patient")
+    parser.add_argument("--case", default=None)
+    parser.add_argument("--personality", default=None)
+    args = parser.parse_args()
+    asyncio.run(_chat(args.case, args.personality))
+
+
+if __name__ == "__main__":
+    main()

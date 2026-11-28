@@ -1,0 +1,49 @@
+"""Runtime settings, read from environment variables or a `.env` file."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # --- LLM (provider-agnostic; see patienos.llm) ---
+    llm_provider: str = "anthropic"
+    llm_model: str = "claude-sonnet-5-5"
+    # Voice needs a fast first token: low effort and no up-front thinking.
+    llm_effort: str | None = "low"
+    llm_thinking: str | None = "between_tools"  # Sonnet 5.5's "thinking off"
+    llm_max_tokens: int = 1024
+    anthropic_api_key: str | None = None
+    # LLM_PROVIDER=claude-cli: dev stopgap that runs the logged-in `claude` CLI
+    # (claude.ai plan) instead of calling the API with a key.
+    claude_cli_path: str = "claude"
+
+    # --- Speech ---
+    deepgram_api_key: str | None = None
+    deepgram_model: str = "nova-3"
+    cartesia_api_key: str | None = None
+    cartesia_voice_id: str = "86e30c1d-714b-4074-a1f2-1cb6b552fb49"
+
+    # --- Content ---
+    cases_dir: Path = PROJECT_ROOT / "data" / "cases"
+    personalities_dir: Path = PROJECT_ROOT / "data" / "personalities"
+    default_case: str = "acs_chest_pain_template"
+    default_personality: str = "chatty"
+
+    # --- Tracing (Langfuse via OpenTelemetry) ---
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
+    tracing_console: bool = False  # also print spans to stdout
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

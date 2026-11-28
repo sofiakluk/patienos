@@ -1,0 +1,164 @@
+# PatienOS: virtual patient simulator (MVP backend)
+
+A doctor practices history taking by **talking** to a virtual patient. The
+patient comes with a complaint from a JSON *patient case* and answers the way a
+selected *personality* (for example chatty or shy) would talk. Some facts are
+*hidden*: the patient knows them but says them only when the doctor asks the
+right question.
+
+```
+mic ─▶ Deepgram STT ─▶ user turn ─▶ LLM (Claude Sonnet 5.5) ─▶ Cartesia TTS ─▶ speaker
+        (streaming)     (Silero VAD)   (token streaming)       (WebSocket, per sentence)
+                         ▲                                                        │
+                         └──────────── LLMContext (dialogue history) ◀────────────┘
+                    every stage ─▶ OpenTelemetry spans ─▶ Langfuse
+```
+
+## Quick start
+
+```bash
+uv sync
+cp .env.example .env          # add ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, CARTESIA_API_KEY
+uv run patienos               # open the printed URL (prebuilt WebRTC client) and start talking
+uv run patienos-chat --personality shy   # text-only chat, needs only ANTHROPIC_API_KEY
+uv run pytest
+```
+
+**No API key yet?** Set `LLM_PROVIDER=claude-cli` to run the patient on the
+locally logged-in `claude` CLI (Claude Code with a claude.ai Pro/Max plan). It
+is a dev stopgap: each turn starts a headless `claude -p` process (~0.2–2 s
+extra), usage counts against the plan's limits, and `ANTHROPIC_API_KEY` is
+hidden from the CLI so it always uses the plan login. It plugs into the same
+Pipecat Anthropic service (`src/patienos/claude_cli.py`), so streaming and
+tracing work unchanged. Switch back with `LLM_PROVIDER=anthropic` once the key
+is in `.env`.
+
+The doctor speaks first, as in a real consultation ("Hello, I'm Dr. ..., what
+brings you in today?").
+
+**Picking a case and personality.** The prebuilt client uses `DEFAULT_CASE` and
+`DEFAULT_PERSONALITY` from `.env`. A custom client passes them per session:
+
+```http
+POST /start
+{"transport": "webrtc", "body": {"case_id": "acs_chest_pain_template", "personality_id": "shy", "user_id": "doctor-42"}}
+```
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `data/cases/acs_chest_pain_template.json` | Template patient case (crescendo chest pain → NSTE-ACS) |
+| `data/personalities/{chatty,shy}.json` | Two personalities that mix with any case |
+| `src/patienos/models.py` | Pydantic schemas for cases and personalities (strict: typos fail) |
+| `src/patienos/prompt.py` | Builds the system prompt from case + personality |
+| `src/patienos/llm.py` | Provider-agnostic LLM adapter (registry: `anthropic`, `claude-cli`) |
+| `src/patienos/claude_cli.py` | Dev stopgap client: drives the logged-in `claude` CLI instead of the API |
+| `src/patienos/bot.py` | Pipecat pipeline: STT → LLM → TTS, tracing, session wiring |
+| `src/patienos/tracing.py` | Langfuse via OTLP/HTTP and session attributes |
+| `src/patienos/chat.py` | Text REPL that uses the same prompt and LLM factory |
+
+## How hidden facts reach the LLM
+
+**Approach used: one structured system prompt with explicit disclosure rules.**
+Every patient-visible fact goes into the prompt, in labeled sections:
+
+| Section | Patient behaviour |
+|---|---|
+| `<presenting_complaint>` | Talks about it freely. Includes the opening statement. |
+| `<hidden_facts>` | Each `<fact>` has `content`, `reveal_when` and `sensitivity`. Never volunteered. Said only when a question matches `reveal_when`, and only that fact. |
+| `<pertinent_negatives>` | Things that are NOT true. Denied if asked. |
+| `<knowledge_limits>` | What the patient doesn't know (lab values, medical terms). |
+| `<disclosure_rules>` | Fixed rules: no volunteering, "anything else?" is not enough, consistency, no invented findings, no diagnosis, stay in character. |
+| `<personality>` | HOW to talk. A precedence rule says it never changes WHAT is true or WHEN a fact is revealed. |
+| `<voice_output_rules>` | Spoken style: no markdown or `*sighs*`, short turns, natural numbers. |
+
+Why this approach for the MVP:
+
+* **Latency.** Nothing extra runs per turn. A tool call such as `recall_fact(topic)` or a separate classifier would add a model round trip before the patient could start speaking.
+* **Consistency.** The model sees every fact from turn one, so it doesn't contradict a fact it hasn't "unlocked" yet. Rule 7 makes uncovered questions get bland answers ("not that I've noticed"), not new pathology. The dialogue history then keeps those answers fixed.
+* **Granular triggers.** `reveal_when` is written per fact, so authors control difficulty. For example, `sildenafil_last_night` needs a specific question; a general "any medicines?" is not enough.
+* **Leak-proof ground truth.** `instructor_only` (diagnosis, vitals, exam, objectives) and each fact's `importance` are **never rendered**. A test checks this.
+* **Cacheable.** The prompt is deterministic per (case, personality), so it is prompt-cached. A 12-character hash (`prompt_id`) is attached to traces, so you can compare prompt versions in Langfuse.
+
+Trade-off: the model *could* still volunteer a hidden fact, because it can see it.
+The alternatives below shrink that risk at a latency cost.
+
+## LLM settings (Claude Sonnet 5.5)
+
+`llm.py` returns a stock Pipecat `AnthropicLLMService`. That keeps token
+streaming, interruption handling, TTFB metrics and LLM spans. Settings chosen
+for voice-to-voice latency:
+
+* `thinking: between_tools`: Sonnet 5.5's way to skip up-front thinking.
+* `effort: low`: short, fast turns.
+* Prompt caching on the static system prompt.
+* No `temperature` or `top_p`: current Claude models reject non-default values. Consistency comes from the prompt.
+
+To add a provider, register a factory in `llm.py` (an OpenAI example is in the
+docstring). The pipeline, prompt and tracing code don't change.
+
+## Tracing (Langfuse)
+
+Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST`. Pipecat's
+OpenTelemetry spans are exported over OTLP/HTTP to `{host}/api/public/otel/v1/traces`:
+
+* `conversation` (root) → `turn` → `stt` / `llm` / `tts`, with model, input, output, token usage, TTFB and per-turn user-to-bot latency.
+* The root span carries `langfuse.session.id`, `langfuse.user.id`, and tags and metadata for `case_id`, `personality_id` and `prompt_id`.
+
+> ⚠️ The `llm` span input contains the system prompt, including hidden facts.
+> That's fine for developers. Don't give trainees access to the Langfuse project.
+
+The text chat (`patienos-chat`) traces too: one `conversation` trace per run
+(same session attributes) with a `turn` generation per exchange.
+
+Set `TRACING_CONSOLE=true` to print spans locally without Langfuse.
+
+**Local Langfuse (Docker).** A self-hosted stack lives in `~/code_stuff/langfuse`
+(`docker-compose.yml` + `.env` with generated secrets):
+
+```bash
+cd ~/code_stuff/langfuse
+docker compose -p langfuse up -d      # on WSL without Docker Desktop integration: docker.exe compose ...
+# UI: http://localhost:3000   (stop: docker compose -p langfuse down; data stays in volumes)
+```
+
+Then set `LANGFUSE_HOST=http://localhost:3000` and the project's keys in `.env`.
+Langfuse v4 is ingest-only over the legacy API, so read traces in the UI or via
+`/api/public/v2/observations`.
+
+## Authoring a case
+
+Copy `data/cases/acs_chest_pain_template.json`. Write `reveal_when` as the
+question topics that should unlock each fact. Mark embarrassing facts
+`"sensitivity": "sensitive"`; the shy personality hedges on those the first
+time. Keep the diagnosis and exam findings in `instructor_only`. Validate with
+`uv run pytest`.
+
+## Not verified yet / known gaps
+
+* **No live end-to-end run yet.** No API keys were available while building. Tests cover the schemas, the prompt and the exact Claude request, using a fake client in the real Pipecat service. The server starts and serves the client UI. The first real voice session is still to do.
+* **On the first live run, check:** `cache_read_input_tokens > 0` from the second turn on (in the `llm` span); voice-to-voice latency in the `turn` spans; that the default Cartesia voice suits a 58-year-old man (otherwise set `voice.cartesia_voice_id` in the case).
+* **Refusal fallback.** Sonnet 5.5 can stop with `stop_reason: "refusal"`; Pipecat logs it and the patient says nothing that turn. Anthropic's server-side `fallbacks` parameter can't be passed through Pipecat 1.17, which overwrites the `betas` list. Clinical role-play is unlikely to trigger a refusal.
+* Pipecat 1.17 pins the `anthropic` SDK below 2.x.
+
+## Ways to improve
+
+**Hidden-fact fidelity**
+1. **Disclosure tracker (high value, no latency cost).** After each turn, run a cheap parallel classifier (for example Claude Haiku 5.5 with structured output) that labels which hidden facts the patient revealed and which question unlocked them. Write the labels to Langfuse as scores. This gives you a debrief ("you missed the sildenafil question") and catches leaks.
+2. **Gated facts.** Keep hidden facts out of the prompt. Before each turn, a fast classifier matches the doctor's question to `reveal_when` and injects only the unlocked facts (as a mid-conversation system message, so the cache prefix survives). Leaks become impossible, at roughly 100–300 ms per turn. A cheaper hybrid runs the classifier on the interim STT transcript, before the turn ends.
+3. **Consistency eval harness.** Script doctor transcripts (good, sloppy, adversarial, "anything else?" probing) for each case × personality. Grade with an LLM judge on: leaks, missed reveals, contradictions, invented facts, broken character. Run it on every prompt or model change.
+4. **Fact memory for improvised details.** Record the uncovered details the patient makes up ("my dog's name is Rex") as session facts, so long sessions stay consistent.
+
+**Latency and voice**
+5. Deepgram Flux or a smart-turn model for semantic end-of-turn detection: fewer cut-ins on hesitant doctors and less waiting after they finish.
+6. Measure voice-to-voice latency at p50/p95 from the `turn` spans. Tune `LLM_EFFORT`, the TTS aggregation and the VAD stop time against it.
+7. A voice per case (`voice.cartesia_voice_id`) and personality-driven prosody and emotion. Add filler sounds ("hmm") for shy patients.
+8. Use the server-side refusal `fallbacks` once Pipecat lets custom `betas` through.
+
+**Product**
+9. Physical exam and investigations: the doctor says "I'll check your blood pressure", and a tool returns `instructor_only.vitals` to a separate examiner voice or the UI, never to the patient.
+10. End-of-session feedback: score the transcript against `learning_objectives` and the critical facts from the disclosure tracker.
+11. Case management: a case library API, versioning, and Langfuse prompt management for the rule text. Validate every case with a JSON Schema published from `models.py`.
+12. Multilingual cases (`language` already flows to STT and the prompt), plus more personalities (anxious, angry, poor historian, interpreter needed).
+13. Store transcripts with consent, and keep PII out of traces.
