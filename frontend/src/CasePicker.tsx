@@ -53,7 +53,7 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
         <div className="topbar-inner">
           <span className="brand">
             <Logo />
-            <span className="brand-name">PatienOS</span>
+            <span className="brand-name">PATIENOS</span>
           </span>
         </div>
       </header>
@@ -93,7 +93,7 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                       <span className="case-row-name">
                         {c.patient.name}, {c.patient.age}
                       </span>
-                      <span className="case-row-sub">{c.chief_complaint}</span>
+                      <span className="case-row-sub">{cap(c.chief_complaint)}</span>
                     </span>
                     <span className="case-row-chev">
                       <ChevronIcon />
@@ -126,10 +126,14 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                   <span className="quote">“{selected.opening_statement}”</span>
                 </div>
 
-                <p className="muted setting">{selected.setting}</p>
+                {/* Indented to line up with the text inside the quote box above. */}
+                <div className="complaint inset">
+                  <span className="label">Main complaint</span>
+                  <p>{cap(selected.chief_complaint)}</p>
+                </div>
 
                 {personalities.length > 0 && (
-                  <fieldset className="choice">
+                  <fieldset className="choice inset">
                     <legend className="label">Personality</legend>
                     <div className="pills">
                       {personalities.map((p) => (
@@ -148,7 +152,7 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                   </fieldset>
                 )}
 
-                <div className="preview-actions">
+                <div className="preview-actions inset">
                   <fieldset className="choice">
                     <legend className="label">Talk by</legend>
                     <div className="pills">

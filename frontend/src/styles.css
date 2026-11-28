@@ -159,7 +159,10 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   border-radius: 12px; background: var(--bg);
 }
 .quote { font-size: 18px; line-height: 1.45; }
-.setting { margin: 0; font-size: 15px; line-height: 1.5; }
+/* The rows under the quote box start where its text starts (its 18px padding). */
+.preview .inset { padding-left: 18px; padding-right: 18px; }
+.complaint { display: flex; flex-direction: column; gap: 4px; }
+.complaint p { margin: 0; font-size: 16px; line-height: 1.5; color: var(--ink); }
 .preview-actions {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
   padding-top: 18px; border-top: 1px solid var(--line);
