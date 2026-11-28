@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import replace
 
 import pytest
 from pydantic import ValidationError
@@ -45,7 +46,7 @@ def test_instructor_only_never_reaches_prompt(case, personality):
     leaks += list(io.vitals.values())
     for text in leaks:
         assert text not in prompt, f"instructor-only text leaked: {text!r}"
-    for word in ("NSTEMI", "acute coronary", "importance", "critical"):
+    for word in ("coeliac", "importance", "critical"):
         assert word.lower() not in prompt.lower(), word
 
 
@@ -101,13 +102,18 @@ def test_resolve_rejects_path_traversal():
         resolve(SETTINGS.cases_dir, "does_not_exist")
 
 
-def test_session_from_runner_body():
-    s = session_from_body(SETTINGS, {"personality_id": "shy", "user_id": "doc-1"})
+def test_session_from_runner_body(tmp_path):
+    settings = SETTINGS.model_copy(update={"conversations_db": tmp_path / "c.db"})
+    s = session_from_body(settings, {"personality_id": "shy", "user_id": "doc-1"})
     assert s.personality.personality_id == "shy"
-    assert s.case.case_id == SETTINGS.default_case
+    assert s.case.case_id == settings.default_case
     assert s.user_id == "doc-1"
     assert len(s.prompt_id) == 12
-    assert session_from_body(SETTINGS, None).personality.personality_id == "chatty"
+    assert s.conversation_id and s.history == []
+    # No personality picked: the case's suggestion, else the default.
+    default = session_from_body(settings, None)
+    expected = default.case.suggested_personality or settings.default_personality
+    assert default.personality.personality_id == expected
 
 
 def test_services_construct_with_requested_llm_settings():
@@ -147,12 +153,12 @@ def test_tracing_attributes_use_langfuse_keys():
     assert all(isinstance(v, (str, list)) for v in attrs.values())
 
 
-# Distinctive words from this case's hidden facts. They must not appear in any
-# section the patient may talk about freely.
+# Distinctive words from the default case's (Sarah's) hidden facts. They must not
+# appear in any section the patient may talk about freely.
 _HIDDEN_KEYWORDS = [
-    "ramipril", "high blood pressure", "viagra", "sildenafil", "cigarette", "smok",
-    "penicillin", "beer", "left arm", "jaw", "sweat", "father", "stent",
-]
+    "bouldering", "climb", "sourdough", "hashimoto", "thyroid", "aunt", "baby", "pregnan",
+    "ulcer", "kilo", "ferrous", "ibuprofen", "pill", "crohn",
+]  # not "IBS" or "autoimmune": her health literacy lists them as words she knows
 
 
 def test_hidden_fact_content_does_not_leak_outside_hidden_section(case, personality):
@@ -222,3 +228,37 @@ def test_combined_personalities_blend_into_one():
     shy = load_personality(resolve(SETTINGS.personalities_dir, "shy"))
     assert all(line in p.speech_style for line in shy.speech_style)
     assert "Shy" in s.system_prompt and "Distrustful" in s.system_prompt
+
+
+@pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
+def test_voice_matches_patient_sex(path):
+    from patienos.bot import create_services
+
+    settings = SETTINGS.model_copy(update={"anthropic_api_key": "t", "deepgram_api_key": "t", "cartesia_api_key": "t"})
+    session = build_session(settings, path.stem)
+    *_, tts = create_services(settings, session)
+    expected = (
+        settings.cartesia_female_voice_id
+        if session.case.patient.sex == "female"
+        else settings.cartesia_voice_id
+    )
+    assert tts._settings.voice == (session.case.voice.cartesia_voice_id or expected)
+
+
+def test_case_voice_overrides_sex_default():
+    from patienos.bot import create_services
+
+    settings = SETTINGS.model_copy(update={"anthropic_api_key": "t", "deepgram_api_key": "t", "cartesia_api_key": "t"})
+    session = build_session(settings, "margaret_heart_failure_hoh")
+    case = session.case.model_copy(update={"voice": session.case.voice.model_copy(update={"cartesia_voice_id": "own"})})
+    *_, tts = create_services(settings, replace(session, case=case))
+    assert tts._settings.voice == "own"
+
+
+def test_every_prompt_template_is_loaded_at_import():
+    from pathlib import Path
+
+    from patienos import prompt
+
+    files = {p.name for p in (Path(prompt.__file__).parent / "prompts").glob("*.j2")}
+    assert set(prompt._TEMPLATES) == files

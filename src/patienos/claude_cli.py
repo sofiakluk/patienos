@@ -39,6 +39,8 @@ from typing import Any
 
 from loguru import logger
 
+from patienos.prompt import render
+
 _ROLE_LABELS = {"user": "Doctor", "assistant": "Patient"}
 _USAGE_DEFAULTS = {
     "input_tokens": 0,
@@ -103,14 +105,11 @@ def render_messages(messages: list[dict]) -> str:
         return turns[0][1]
 
     *history, (last_role, last_text) = turns
-    lines = [f"{_ROLE_LABELS.get(r, r)}: {t}" for r, t in history]
-    return (
-        "<conversation_so_far>\n"
-        + "\n\n".join(lines)
-        + "\n</conversation_so_far>\n\n"
-        + f"{_ROLE_LABELS.get(last_role, last_role)}: {last_text}\n\n"
-        + "Reply as the patient to the doctor's last line. "
-        + "Output only the patient's spoken words, with no speaker label."
+    return render(
+        "claude_cli_transcript.j2",
+        history=[(_ROLE_LABELS.get(r, r), t) for r, t in history],
+        last_speaker=_ROLE_LABELS.get(last_role, last_role),
+        last_text=last_text,
     )
 
 

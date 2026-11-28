@@ -108,7 +108,7 @@
       "id": "exercise",
       "category": "social",
       "fact": "used to hike weekly; stopped 6 weeks ago because of tiredness",
-      "reveal_when": "asked about activity or energy",
+      "reveal_when": "asked about activity, exercise, hobbies, or what he does in his free time",
       "say_as": "I've skipped the hiking club for a few weeks. Too tired. Getting old.",
       "importance": "relevant"
     },

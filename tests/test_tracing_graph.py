@@ -5,11 +5,9 @@ and an in-memory span exporter.
 """
 
 import asyncio
+import json
 
 from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     EndFrame,
@@ -29,12 +27,9 @@ from patienos.llm import create_llm_service
 from patienos.tracing import TypedTurnObserver, _ObservationTypes
 
 
-async def test_typed_turns_nest_under_one_conversation():
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(_ObservationTypes())
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
+async def test_typed_turns_nest_under_one_conversation(span_exporter):
+    exporter = span_exporter
+    trace.get_tracer_provider().add_span_processor(_ObservationTypes())
 
     llm = create_llm_service(Settings(_env_file=None, anthropic_api_key="test"), "You are a patient.")
     llm._client = _FakeClient(["Chest pain."])
@@ -73,5 +68,9 @@ async def test_typed_turns_nest_under_one_conversation():
     assert {by_id[s.parent.span_id].context.span_id for s in llms} == {
         t.context.span_id for t in turns
     }
+    # Each call shows the system prompt and the dialogue so far.
+    second = json.loads(max(llms, key=lambda s: s.start_time).attributes["input"])
+    assert second[0] == {"role": "system", "content": "You are a patient."}
+    assert [m["role"] for m in second[1:]] == ["user", "assistant", "user"]
     assert conversation.attributes["langfuse.observation.type"] == "agent"
     assert all(t.attributes["langfuse.observation.type"] == "chain" for t in turns)

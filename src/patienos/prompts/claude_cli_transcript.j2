@@ -1,0 +1,14 @@
+{#- Stateless `claude -p` call (LLM_PROVIDER=claude-cli): earlier turns as a transcript,
+    the doctor's latest line last. Rendered by patienos.claude_cli.render_messages. -#}
+<conversation_so_far>
+{% for speaker, text in history %}
+{{ speaker }}: {{ text }}
+{% if not loop.last %}
+
+{% endif %}
+{% endfor %}
+</conversation_so_far>
+
+{{ last_speaker }}: {{ last_text }}
+
+Reply as the patient to the doctor's last line. Output only the patient's spoken words, with no speaker label.

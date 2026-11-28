@@ -50,7 +50,9 @@ def test_cases_have_feelings_and_prompt_rules(cid):
 
 
 def test_cases_without_feelings_keep_old_prompt():
-    case = _case("acs_chest_pain_template")
+    from pathlib import Path
+
+    case = load_case(Path(__file__).parent / "fixtures" / "acs_chest_pain_template.json")
     p = load_personality(resolve(SETTINGS.personalities_dir, "shy"))
     assert "<feelings_rules>" not in build_system_prompt(case, p)
 
@@ -61,7 +63,7 @@ def test_one_dismissive_slip_keeps_sarah_guarded():
     slip = _run("sarah_celiac_unclear", [INTRO, ({"stress_explanation": 1}, 15, "suggested stress"),
                                          ({"summarises": 1}, 20), ({"asks_ice": 1}, 15)])
     assert clean.value("trust") - slip.value("trust") > 15
-    fh = next(f for f in slip.case.hidden_facts if f.id == "family_history")
+    fh = next(f for f in slip.case.hidden_facts if f.id == "aunt_bread")
     assert slip.fact_status(fh) == "guarded"
     assert clean.fact_status(fh) == "open"
     assert slip.scar >= 1 and slip.wounds == ["suggested stress"]
@@ -134,8 +136,8 @@ def test_render_has_no_numbers_and_one_moment_per_turn():
 def test_default_gates():
     case = _case("sarah_celiac_unclear")
     gates = {f.id: fact_gates(f) for f in case.hidden_facts}
-    assert gates["family_history"][0] == 40
-    assert gates["reproductive"] == (None, 50)
+    assert gates["aunt_bread"][0] == 40
+    assert gates["trying_to_conceive"] == (None, 50)
     assert gates["bloating"] == (None, None)
 
 

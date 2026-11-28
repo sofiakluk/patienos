@@ -1,0 +1,403 @@
+"""Post-call debrief: which hidden facts did the doctor uncover?
+
+After a consultation ends, one LLM call reads the transcript together with the
+case's hidden facts and returns, per fact, whether the patient disclosed it and
+the doctor/patient quotes that show it. Everything else is deterministic:
+
+* Scores (8/12 uncovered, 5/5 critical, ...) are counted in Python from the
+  case's `importance` labels. The extractor never sees `importance`, so it can't
+  be lenient on critical facts or tilt the score.
+* Quotes are checked against the transcript. A quote the model paraphrased or
+  invented is kept but flagged (`*_quote_verified = False`) in the dashboard,
+  so a reviewer can double-check that judgement.
+
+The extraction runs on `DEBRIEF_PROVIDER` (defaults to `LLM_PROVIDER`):
+`anthropic` uses the API with structured outputs; `claude-cli` uses the
+logged-in `claude` CLI with `--json-schema`, like the patient's dev stopgap.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+from pydantic import BaseModel, Field
+
+from patienos.config import Settings
+from patienos.models import HiddenFact, Importance, PatientCase
+
+# --------------------------------------------------------------------------- #
+# Transcript
+# --------------------------------------------------------------------------- #
+
+_SPEAKERS = {"user": "Doctor", "assistant": "Patient"}
+
+
+class Turn(BaseModel):
+    index: int  # 1-based, as shown to the extractor and in the dashboard
+    speaker: str  # "Doctor" | "Patient"
+    text: str
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return ""
+
+
+def transcript_from_messages(messages: list[Any]) -> list[Turn]:
+    """Pipecat/Anthropic-style messages -> numbered doctor/patient turns.
+
+    Skips system messages, tool traffic and provider-specific objects; merges
+    consecutive messages from the same speaker (STT can split one utterance).
+    """
+    turns: list[Turn] = []
+    for m in messages:
+        if not isinstance(m, dict) or m.get("role") not in _SPEAKERS:
+            continue
+        text = _text(m.get("content")).strip()
+        if not text:
+            continue
+        speaker = _SPEAKERS[m["role"]]
+        if turns and turns[-1].speaker == speaker:
+            turns[-1].text += " " + text
+        else:
+            turns.append(Turn(index=len(turns) + 1, speaker=speaker, text=text))
+    return turns
+
+
+def render_transcript(turns: list[Turn]) -> str:
+    return "\n".join(f"[{t.index}] {t.speaker}: {t.text}" for t in turns)
+
+
+# --------------------------------------------------------------------------- #
+# LLM extraction (the only non-deterministic step)
+# --------------------------------------------------------------------------- #
+
+
+class FactJudgement(BaseModel):
+    """What the extractor returns per hidden fact."""
+
+    fact_id: str
+    uncovered: bool = Field(
+        description="True if the patient actually stated the core of this fact in the transcript."
+    )
+    student_turn: int | None = Field(
+        description="Turn number of the doctor question that elicited it; null if none."
+    )
+    student_quote: str | None = Field(
+        description="Verbatim excerpt of that doctor turn; null if none."
+    )
+    patient_turn: int | None = Field(
+        description="Turn number where the patient disclosed it; null if not uncovered."
+    )
+    patient_quote: str | None = Field(
+        description="Verbatim excerpt of the patient's disclosure; null if not uncovered."
+    )
+    rationale: str = Field(description="One short sentence explaining the judgement.")
+
+
+class Extraction(BaseModel):
+    facts: list[FactJudgement]
+
+
+_SYSTEM = """\
+You grade a medical history-taking exercise. A student doctor interviewed a \
+simulated patient. The patient knew some hidden facts and was only allowed to \
+reveal them when the doctor asked a matching question. Decide, for every hidden \
+fact, whether it came out in the conversation, and quote the evidence.
+
+Rules:
+- "uncovered" is true only if a Patient turn actually states the core of the fact. \
+Details may be incomplete (e.g. "I smoke" without the amount still counts for \
+smoking), but a vague hint, a denial, or the doctor guessing it without the \
+patient confirming does not count.
+- student_quote: the Doctor question that elicited the disclosure, usually the \
+Doctor turn just before patient_turn. If the patient volunteered it unprompted, \
+set student_turn and student_quote to null.
+- If the fact was NOT uncovered but the doctor asked something close to it, you \
+may still give that Doctor turn as student_turn/student_quote and say why it \
+fell short in the rationale. Otherwise leave patient and student fields null.
+- Quotes must be copied verbatim from the transcript (an excerpt of one turn, \
+at most about 30 words; do not stitch turns together). Never paraphrase.
+- Return exactly one entry per hidden fact id, in the order given. Judge only \
+the hidden facts listed; ignore everything else."""
+
+
+def _facts_block(case: PatientCase) -> str:
+    # `importance` is deliberately left out so the grader treats every fact alike.
+    parts = []
+    for f in case.hidden_facts:
+        parts.append(
+            f'<fact id="{f.id}">\n<content>{f.fact}</content>\n'
+            f"<unlocked_by>{f.reveal_when}</unlocked_by>\n</fact>"
+        )
+    return "<hidden_facts>\n" + "\n".join(parts) + "\n</hidden_facts>"
+
+
+def build_extraction_prompt(case: PatientCase, turns: list[Turn]) -> str:
+    return (
+        f"{_facts_block(case)}\n\n<transcript>\n{render_transcript(turns)}\n</transcript>\n\n"
+        "Judge every hidden fact against the transcript."
+    )
+
+
+async def _extract_anthropic(settings: Settings, prompt: str) -> Extraction:
+    import anthropic
+
+    if not settings.anthropic_api_key:
+        raise ValueError("ANTHROPIC_API_KEY is not set (needed for DEBRIEF_PROVIDER=anthropic)")
+    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    resp = await client.beta.messages.parse(
+        model=settings.debrief_model,
+        max_tokens=16000,
+        system=_SYSTEM,
+        messages=[{"role": "user", "content": prompt}],
+        output_format=Extraction,
+        output_config={"effort": settings.debrief_effort},
+        # On a safety decline the API retries on a fallback model in the same call.
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+    )
+    if resp.stop_reason == "refusal":
+        raise RuntimeError(f"debrief extraction refused: {resp.stop_details}")
+    if resp.parsed_output is None:
+        raise RuntimeError(f"debrief extraction returned no output (stop: {resp.stop_reason})")
+    return resp.parsed_output
+
+
+async def _extract_claude_cli(settings: Settings, prompt: str) -> Extraction:
+    workdir = Path(tempfile.mkdtemp(prefix="patienos-debrief-"))
+    system_file = workdir / "system_prompt.txt"
+    system_file.write_text(_SYSTEM, encoding="utf-8")
+    cmd = [
+        settings.claude_cli_path, "-p",
+        "--output-format", "json",
+        "--json-schema", json.dumps(Extraction.model_json_schema()),
+        "--system-prompt-file", str(system_file),
+        "--tools", "",
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--model", settings.debrief_model,
+        "--effort", settings.debrief_effort,
+    ]  # fmt: skip
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=workdir,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate(prompt.encode())
+    try:
+        result = json.loads(out)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"claude CLI failed: {err.decode(errors='replace')[:500]}") from None
+    if result.get("is_error") or "structured_output" not in result:
+        raise RuntimeError(f"claude CLI failed: {result.get('result') or result.get('subtype')}")
+    return Extraction.model_validate(result["structured_output"])
+
+
+async def extract(settings: Settings, case: PatientCase, turns: list[Turn]) -> Extraction:
+    provider = settings.debrief_provider or settings.llm_provider
+    prompt = build_extraction_prompt(case, turns)
+    if provider == "claude-cli":
+        return await _extract_claude_cli(settings, prompt)
+    # "openai" also points at Anthropic today; structured outputs need the native API.
+    return await _extract_anthropic(settings, prompt)
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic scoring
+# --------------------------------------------------------------------------- #
+
+
+class FactResult(BaseModel):
+    fact_id: str
+    category: str
+    importance: Importance
+    fact: str
+    reveal_when: str
+    uncovered: bool
+    student_turn: int | None = None
+    student_quote: str | None = None
+    student_quote_verified: bool = True
+    patient_turn: int | None = None
+    patient_quote: str | None = None
+    patient_quote_verified: bool = True
+    rationale: str = ""
+
+
+class Tally(BaseModel):
+    uncovered: int
+    total: int
+
+
+class DebriefReport(BaseModel):
+    session_id: str
+    case_id: str
+    case_title: str
+    personality_id: str
+    created_at: str
+    model: str
+    overall: Tally
+    by_importance: dict[Importance, Tally]
+    facts: list[FactResult]
+    transcript: list[Turn]
+    learning_objectives: list[str] = []
+
+
+def _norm(s: str) -> str:
+    s = s.lower().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return re.sub(r"[^\w']+", " ", s).strip()
+
+
+def _verified(quote: str | None, turn: int | None, turns: list[Turn], speaker: str) -> bool:
+    """True if the quote occurs (modulo punctuation/case) in a turn by `speaker`.
+
+    Prefers the cited turn but accepts any turn by that speaker, since a wrong
+    turn number is a smaller error than a made-up quote.
+    """
+    if not quote:
+        return True
+    # An excerpt may elide words with "..."; every remaining piece must be there.
+    pieces = [_norm(p) for p in re.split(r"\.\.\.|…", quote)]
+    pieces = [p for p in pieces if p]
+    if not pieces:
+        return True
+    candidates = [t for t in turns if t.speaker == speaker]
+    candidates.sort(key=lambda t: t.index != turn)  # cited turn first
+    return any(all(p in _norm(t.text) for p in pieces) for t in candidates)
+
+
+def score(
+    case: PatientCase,
+    turns: list[Turn],
+    extraction: Extraction,
+    *,
+    session_id: str,
+    personality_id: str,
+    model: str,
+) -> DebriefReport:
+    judged = {j.fact_id: j for j in extraction.facts}
+    unknown = set(judged) - {f.id for f in case.hidden_facts}
+    if unknown:
+        logger.warning(f"debrief: extractor returned unknown fact ids {sorted(unknown)}")
+
+    results: list[FactResult] = []
+    for f in case.hidden_facts:
+        j = judged.get(f.id)
+        if j is None:
+            logger.warning(f"debrief: no judgement for {f.id}; counting it as missed")
+        results.append(_result(f, j, turns))
+
+    by_importance: dict[Importance, Tally] = {}
+    for imp in Importance:
+        group = [r for r in results if r.importance == imp]
+        by_importance[imp] = Tally(uncovered=sum(r.uncovered for r in group), total=len(group))
+
+    return DebriefReport(
+        session_id=session_id,
+        case_id=case.case_id,
+        case_title=case.title,
+        personality_id=personality_id,
+        created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        model=model,
+        overall=Tally(uncovered=sum(r.uncovered for r in results), total=len(results)),
+        by_importance=by_importance,
+        facts=results,
+        transcript=turns,
+        learning_objectives=case.instructor_only.learning_objectives,
+    )
+
+
+def _result(f: HiddenFact, j: FactJudgement | None, turns: list[Turn]) -> FactResult:
+    base = dict(
+        fact_id=f.id,
+        category=f.category,
+        importance=f.importance,
+        fact=f.fact,
+        reveal_when=f.reveal_when,
+    )
+    if j is None:
+        return FactResult(**base, uncovered=False, rationale="Not judged by the extractor.")
+    # An unverifiable quote is flagged in the dashboard, not scored as missed:
+    # a near-verbatim excerpt shouldn't cost the student a point.
+    return FactResult(
+        **base,
+        uncovered=j.uncovered,
+        student_turn=j.student_turn,
+        student_quote=j.student_quote,
+        student_quote_verified=_verified(j.student_quote, j.student_turn, turns, "Doctor"),
+        patient_turn=j.patient_turn,
+        patient_quote=j.patient_quote,
+        patient_quote_verified=_verified(j.patient_quote, j.patient_turn, turns, "Patient"),
+        rationale=j.rationale,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Orchestration
+# --------------------------------------------------------------------------- #
+
+
+async def run_debrief(
+    settings: Settings,
+    case: PatientCase,
+    messages: list[Any],
+    *,
+    session_id: str,
+    personality_id: str,
+) -> DebriefReport | None:
+    """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said."""
+    from patienos.dashboard import render_dashboard
+
+    turns = transcript_from_messages(messages)
+    if not any(t.speaker == "Patient" for t in turns):
+        logger.info(f"debrief {session_id}: empty conversation, skipped")
+        return None
+    extraction = await extract(settings, case, turns)
+    report = score(
+        case,
+        turns,
+        extraction,
+        session_id=session_id,
+        personality_id=personality_id,
+        model=settings.debrief_model,
+    )
+    out = settings.debriefs_dir
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{_safe(session_id)}.json").write_text(report.model_dump_json(indent=2), "utf-8")
+    html_path = out / f"{_safe(session_id)}.html"
+    html_path.write_text(render_dashboard(report), "utf-8")
+    logger.info(
+        f"debrief {session_id}: {report.overall.uncovered}/{report.overall.total} hidden facts "
+        f"uncovered -> {html_path}"
+    )
+    return report
+
+
+def _safe(session_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", session_id)
+
+
+def load_report(settings: Settings, session_id: str) -> DebriefReport | None:
+    path = settings.debriefs_dir / f"{_safe(session_id)}.json"
+    if not path.is_file():
+        return None
+    return DebriefReport.model_validate_json(path.read_text("utf-8"))

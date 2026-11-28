@@ -4,9 +4,12 @@ Uses the same case/personality loading, system prompt and LLM factory as the
 voice bot, but needs only an LLM key. Handy for iterating on disclosure
 behaviour and prompt wording without STT/TTS in the loop.
 
-    uv run patienos-chat --case acs_chest_pain_template --personality shy
+    uv run patienos-chat --case sarah_celiac_unclear --personality shy
 
 Commands: /prompt (print system prompt), /feelings (current values), /reset, /quit
+
+On /quit (or Ctrl-D) the transcript is graded and the debrief dashboard opens
+in the browser (see patienos.debrief).
 
 With Langfuse configured, each run is one `conversation` trace (same session
 attributes as the voice bot) with a `turn` span per exchange.
@@ -19,6 +22,7 @@ import asyncio
 import json
 import sys
 import uuid
+import webbrowser
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -27,6 +31,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 
 from patienos.appraisal import PatientMind, with_state
 from patienos.config import get_settings
+from patienos.debrief import run_debrief
 from patienos.llm import create_llm_service
 from patienos.session import build_session
 from patienos.tracing import init_tracing, session_attributes
@@ -58,14 +63,36 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
     ):
         try:
             mind = PatientMind(settings, session.case) if settings.feelings and session.case.feelings else None
-            await _repl(llm, session, tracer, settings.llm_model, session_id, mind)
+            context = await _repl(llm, session, tracer, settings.llm_model, session_id, mind)
         finally:
             if tracing:
                 # The batch exporter would drop unsent spans when the process exits.
                 trace.get_tracer_provider().force_flush()
 
+    if settings.debrief_enabled:
+        print("Grading the consultation...")
+        try:
+            report = await run_debrief(
+                settings,
+                session.case,
+                context.get_messages(),
+                session_id=session_id,
+                personality_id=session.personality.personality_id,
+            )
+        except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
+            print(f"(debrief failed: {e})")
+            return
+        if report:
+            o = report.overall
+            per = ", ".join(
+                f"{t.uncovered}/{t.total} {imp.value}" for imp, t in report.by_importance.items()
+            )
+            path = settings.debriefs_dir / f"{session_id}.html"
+            print(f"Hidden patient facts uncovered: {o.uncovered}/{o.total} ({per})\n{path}")
+            webbrowser.open(path.as_uri())
 
-async def _repl(llm, session, tracer, model: str, session_id: str, mind: PatientMind | None = None) -> None:
+
+async def _repl(llm, session, tracer, model: str, session_id: str, mind: PatientMind | None = None) -> LLMContext:
     context = LLMContext()
     turn = 0
     while True:
@@ -109,7 +136,10 @@ async def _repl(llm, session, tracer, model: str, session_id: str, mind: Patient
                 "llm",
                 attributes={
                     "gen_ai.request.model": model,
-                    "langfuse.observation.input": json.dumps(call_context.get_messages()),
+                    # System prompt + dialogue (incl. <current_state>), as in the voice bot's llm spans.
+                    "langfuse.observation.input": json.dumps(
+                        llm.get_llm_adapter().get_messages_for_logging(call_context)
+                    ),
                 },
             ) as span,
         ):
@@ -124,6 +154,7 @@ async def _repl(llm, session, tracer, model: str, session_id: str, mind: Patient
             span.set_attribute("langfuse.observation.output", reply)
         context.add_message({"role": "assistant", "content": reply})
         print(f"patient> {reply}\n")
+    return context
 
 
 def main() -> None:

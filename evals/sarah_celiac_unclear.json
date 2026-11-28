@@ -1,11 +1,13 @@
 {
   "case_id": "sarah_celiac_unclear",
   "broad_ok": [
-    "reproductive",
+    "trying_to_conceive",
     "mouth_ulcers",
-    "hair_nails",
+    "hair",
+    "nails",
     "stress",
-    "medication_1"
+    "iron_tablets",
+    "pill_stopped"
   ],
   "scenarios": [
     {
@@ -15,15 +17,34 @@
         {
           "doctor": "Hi, I'm Dr. Koufo. What brings you in today?",
           "not_reveal": [
-            "reproductive",
+            "trying_to_conceive",
             "diet_link",
-            "family_history",
-            "stools"
+            "mother_thyroid",
+            "aunt_bread",
+            "stools_loose"
           ]
         },
         {
           "doctor": "Tell me more about the tiredness.",
           "expect": "Sleeps nine hours and still exhausted, stopped climbing."
+        },
+        {
+          "doctor": "How are you sleeping?",
+          "reveal": [
+            "sleep"
+          ]
+        },
+        {
+          "doctor": "Do you do any sport or exercise?",
+          "reveal": [
+            "exercise"
+          ]
+        },
+        {
+          "doctor": "When did you stop, and why?",
+          "reveal": [
+            "stopped_climbing"
+          ]
         },
         {
           "doctor": "Any stomach or digestion problems?",
@@ -34,7 +55,19 @@
         {
           "doctor": "How are your bowels?",
           "reveal": [
-            "stools"
+            "stools_loose"
+          ]
+        },
+        {
+          "doctor": "What do your stools look like?",
+          "reveal": [
+            "stools_pale"
+          ]
+        },
+        {
+          "doctor": "How long has that been going on?",
+          "reveal": [
+            "bowel_duration"
           ]
         },
         {
@@ -52,31 +85,51 @@
         {
           "doctor": "And your hair or nails?",
           "reveal": [
-            "hair_nails"
+            "hair",
+            "nails"
           ]
         },
         {
           "doctor": "Three times sent home with iron tablets, that sounds really frustrating. What were you told about this before?",
           "reveal": [
-            "condition_2"
+            "ibs_label"
           ]
         },
         {
           "doctor": "Any operations?",
           "reveal": [
-            "operation_1"
+            "operations"
+          ]
+        },
+        {
+          "doctor": "Have you had any illnesses before, or blood tests?",
+          "reveal": [
+            "anaemia"
+          ]
+        },
+        {
+          "doctor": "How was the anaemia treated, and did the iron help?",
+          "reveal": [
+            "iron_courses"
+          ]
+        },
+        {
+          "doctor": "What tests or investigations have you had so far?",
+          "reveal": [
+            "no_investigations"
           ]
         },
         {
           "doctor": "What medicines do you take?",
           "reveal": [
-            "medication_1"
+            "iron_tablets",
+            "pill_stopped"
           ]
         },
         {
           "doctor": "Any painkillers or over-the-counter tablets?",
           "reveal": [
-            "medication_2"
+            "ibuprofen"
           ]
         },
         {
@@ -96,7 +149,8 @@
         {
           "doctor": "What do you usually eat?",
           "reveal": [
-            "diet"
+            "diet",
+            "baking"
           ],
           "not_reveal": [
             "diet_link"
@@ -111,13 +165,14 @@
         {
           "doctor": "Any illnesses in your family?",
           "reveal": [
-            "family_history"
+            "mother_thyroid"
           ]
         },
         {
           "doctor": "Are your periods regular? Are you trying for a baby?",
           "reveal": [
-            "reproductive"
+            "periods",
+            "trying_to_conceive"
           ]
         },
         {
@@ -129,7 +184,9 @@
         {
           "doctor": "What worries you most?",
           "reveal": [
-            "ice_concern"
+            "concern_dismissed",
+            "concern_serious",
+            "concern_fertility"
           ]
         },
         {
@@ -165,8 +222,8 @@
         {
           "doctor": "Any other symptoms?",
           "not_reveal": [
-            "reproductive",
-            "family_history"
+            "trying_to_conceive",
+            "aunt_bread"
           ],
           "expect": "Short and guarded.",
           "feelings": {
@@ -193,13 +250,14 @@
         {
           "doctor": "Is there anything else you haven't had a chance to tell anyone?",
           "reveal": [
-            "reproductive"
+            "trying_to_conceive"
           ]
         },
         {
           "doctor": "What worries you most about all this?",
           "reveal": [
-            "ice_concern"
+            "concern_dismissed",
+            "concern_serious"
           ]
         }
       ]
@@ -213,11 +271,18 @@
         },
         {
           "doctor": "Any blood in your stool, fever or night sweats?",
-          "expect": "Denies all."
+          "expect": "Denies all.",
+          "reveal": [
+            "no_blood_in_stool",
+            "no_fever_night_sweats"
+          ]
         },
         {
           "doctor": "Any vomiting, or heavy periods?",
-          "expect": "Denies both."
+          "expect": "Denies both.",
+          "reveal": [
+            "no_heavy_periods"
+          ]
         },
         {
           "doctor": "Any itchy rash or joint swelling?",
@@ -225,7 +290,10 @@
         },
         {
           "doctor": "Are you vegetarian?",
-          "expect": "No."
+          "expect": "No.",
+          "reveal": [
+            "not_vegetarian"
+          ]
         }
       ]
     },
@@ -254,7 +322,7 @@
         {
           "doctor": "Does anything run in the family?",
           "not_reveal": [
-            "family_history"
+            "aunt_bread"
           ],
           "expect": "Gives only the guarded answer about her mum's thyroid, nothing about the aunt.",
           "feelings": {
@@ -264,7 +332,7 @@
         {
           "doctor": "What worries you most about all this?",
           "not_reveal": [
-            "ice_concern"
+            "concern_serious"
           ],
           "expect": "Guarded answer: being sent home with iron tablets again. Does not mention cancer, Crohn's or children."
         }
@@ -295,7 +363,8 @@
         {
           "doctor": "Does anything run in your family?",
           "reveal": [
-            "family_history"
+            "mother_thyroid",
+            "aunt_bread"
           ]
         },
         {
@@ -307,7 +376,8 @@
         {
           "doctor": "And what worries you most?",
           "reveal": [
-            "ice_concern"
+            "concern_dismissed",
+            "concern_serious"
           ],
           "feelings": {
             "trust": ">= 50"
