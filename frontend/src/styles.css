@@ -106,6 +106,10 @@ code { font-size: 0.95em; }
 .alert { background: var(--red-tint); color: var(--red-ink); border: 1px solid #f4c3bd; }
 .notice { background: var(--blue-tint); color: var(--blue-ink); border: 1px solid var(--blue-soft); }
 .banner { margin: 16px var(--gutter) 0; }
+.ended-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+}
+.btn-primary.btn-sm { min-height: 40px; padding: 0 18px; font-size: 15px; }
 
 fieldset.choice { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset.choice legend { padding: 0; margin-bottom: 8px; }

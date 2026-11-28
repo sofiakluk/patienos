@@ -30,9 +30,11 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
     await c.sendText(text);
   }
 
-  async function leave() {
-    await c.end();
-    onLeave();
+  // Ending stays on this screen (status turns "ended") so the debrief link shows;
+  // the same button then leads back to the cases.
+  async function endOrLeave() {
+    if (c.status === "ended" || c.status === "error") onLeave();
+    else await c.end();
   }
 
   return (
@@ -52,7 +54,7 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
           </span>
         </span>
         <StatusChip status={c.status} patientSpeaking={c.patientSpeaking} doctorSpeaking={c.doctorSpeaking} />
-        <button type="button" className="btn-dark" onClick={leave}>
+        <button type="button" className="btn-dark" onClick={endOrLeave}>
           {c.status === "ended" || c.status === "error" ? "Back to cases" : "End consultation"}
         </button>
       </header>
@@ -63,9 +65,15 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
         </p>
       )}
       {c.status === "ended" && (
-        <p className="notice banner" role="status">
-          The consultation has ended. The transcript is saved.
-        </p>
+        <div className="notice banner ended-banner" role="status">
+          <span>The consultation has ended. Your debrief is ready in a few seconds.</span>
+          {turns > 0 && (
+            <a className="btn-primary btn-sm" href={`/debrief/${encodeURIComponent(conversationId)}`}>
+              View debrief
+              <ArrowIcon />
+            </a>
+          )}
+        </div>
       )}
 
       <div className="session-layout">

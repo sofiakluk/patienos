@@ -1,7 +1,13 @@
-"""Renders a DebriefReport as one self-contained HTML page (no JS, no assets).
+"""Renders debrief pages as self-contained HTML (no JS, no build step).
 
-The same HTML is written next to the JSON in `debriefs/` and served by the
-voice server at `/debrief/{session_id}`.
+The look matches the web app in `frontend/` ("Clinical Light": cool grey ground,
+white cards, one blue accent, Space Grotesk headings), so moving from a
+consultation to its debrief feels like one product. The layout mirrors the live
+session screen: what was found on the left, the conversation on the right.
+
+The report page is written next to the JSON in `debriefs/` and served by the
+voice server at `/debrief/{session_id}`; the index and "still preparing" pages
+are served at `/debrief` and while the extraction runs.
 """
 
 from __future__ import annotations
@@ -9,6 +15,7 @@ from __future__ import annotations
 from html import escape
 
 from patienos.debrief import DebriefReport, FactResult, Tally
+from patienos.facts import CATEGORY_LABELS
 from patienos.models import Importance
 
 _LABELS = {
@@ -17,54 +24,173 @@ _LABELS = {
     Importance.background: "Background",
 }
 
+APP_URL = "/app/"  # the web app's case picker (see _serve_frontend)
+
+# Design tokens are copied from frontend/src/styles.css; keep the two in step.
 _CSS = """
-:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;
---good:#1f7a4d;--good-bg:#e3f3ea;--bad:#b3261e;--bad-bg:#fbe7e5;--warn:#8a5a00;
---track:#ecebe6;--accent:#2d5bd7;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecebe6;
---muted:#9c9b94;--line:#33322f;--good:#5cc28d;--good-bg:#173527;--bad:#f08b83;
---bad-bg:#3d1c19;--warn:#e0b55a;--track:#2c2b28;--accent:#8aa8ff;color-scheme:dark}}
+:root{--bg:#f4f5f7;--surface:#fff;--ink:#14171c;--ink-2:#353a42;--muted:#586070;
+--line:#dde1e6;--fill:#eef1f5;--blue:#2b50d6;--blue-ink:#1e3a9e;--blue-tint:#e8edfc;
+--blue-soft:#9ab0f0;--red:#b42318;--red-ink:#8f1d14;--red-tint:#fdecea;--amber-ink:#7a4b00;
+--amber-tint:#fdf3e1;--font:Inter,system-ui,sans-serif;
+--font-display:"Space Grotesk",Inter,system-ui,sans-serif;--gutter:clamp(16px,3vw,32px);
+color-scheme:light}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);
-font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:920px;margin:0 auto;padding:32px 16px 64px}
-header p{margin:2px 0;color:var(--muted);font-size:13px}
-h1{font-size:20px;margin:0 0 4px}
-h2{font-size:15px;margin:32px 0 12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
-.hero{display:flex;flex-wrap:wrap;gap:24px;align-items:center;margin-top:24px}
-.hero .big{font-size:56px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
-.hero .big span{color:var(--muted);font-weight:500}
-.hero .lbl{font-size:14px;color:var(--muted);margin-bottom:6px}
-.hero .grow{flex:1 1 260px}
-.bar{height:10px;background:var(--track);border-radius:99px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:12px}
-.tile .n{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
-.tile .n span{color:var(--muted);font-weight:500;font-size:20px}
-.tile .t{font-size:13px;color:var(--muted);margin-bottom:4px}
-.tile .bar{margin-top:8px;height:6px}
-.fact{margin-bottom:10px}
-.fact .top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
-.pill{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;white-space:nowrap}
-.pill.ok{background:var(--good-bg);color:var(--good)}
-.pill.miss{background:var(--bad-bg);color:var(--bad)}
-.fact .id{font-size:12px;color:var(--muted)}
-.fact .txt{margin:6px 0 0}
-.q{margin:10px 0 0;padding:8px 12px;border-left:3px solid var(--line);font-size:14px}
-.q b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+-webkit-font-smoothing:antialiased}
+a{color:var(--blue-ink)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.page{min-height:100vh;display:flex;flex-direction:column}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.eyebrow{margin:0;font-size:12px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
+color:var(--muted)}
+.title-sm{margin:0;font-family:var(--font-display);font-size:20px;font-weight:700}
+.display{margin:0;font-family:var(--font-display);font-weight:700;
+font-size:clamp(26px,3vw,34px);line-height:1.15;letter-spacing:-.4px}
+
+.topbar{background:var(--surface);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1280px;margin:0 auto;padding:14px clamp(16px,4vw,40px);display:flex;
+align-items:center;justify-content:space-between;gap:12px}
+.brand{display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
+.brand-name{font-family:var(--font-display);font-size:20px;font-weight:700}
+.btn-dark,.btn-primary{display:inline-flex;align-items:center;gap:10px;border-radius:999px;
+font-weight:600;text-decoration:none;color:#fff}
+.btn-dark{min-height:44px;padding:0 18px;background:var(--ink);font-size:15px}
+.btn-primary{min-height:48px;padding:0 22px;background:var(--blue);font-size:15px}
+.btn-primary:hover{background:var(--blue-ink)}
+
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;
+font-size:13px;font-weight:600;background:var(--fill);color:var(--muted);white-space:nowrap}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.chip-blue{background:var(--blue-tint);color:var(--blue-ink)}
+.chip-red{background:var(--red-tint);color:var(--red-ink)}
+.badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;flex-shrink:0;
+background:var(--bg);color:var(--muted)}
+
+.wrap{flex-grow:1;width:100%;max-width:1280px;margin:0 auto;
+padding:32px clamp(16px,4vw,40px) 56px;display:flex;flex-direction:column;gap:20px}
+.intro{display:flex;flex-direction:column;gap:8px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+
+.score{padding:clamp(20px,3vw,28px);display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center}
+.score-main{display:flex;flex-direction:column;gap:6px;flex:1 1 260px}
+.big{font-family:var(--font-display);font-size:56px;font-weight:700;line-height:1;
+font-variant-numeric:tabular-nums}
+.big span{color:var(--muted);font-weight:500;font-size:32px}
+.bar{height:10px;background:var(--fill);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--blue);border-radius:999px}
+.tiles{display:flex;flex-wrap:wrap;gap:12px;flex:2 1 420px}
+.tile{flex:1 1 150px;padding:14px 16px;border-radius:12px;background:var(--bg);
+display:flex;flex-direction:column;gap:6px}
+.tile .n{font-family:var(--font-display);font-size:26px;font-weight:700;
+font-variant-numeric:tabular-nums}
+.tile .n span{color:var(--muted);font-weight:500;font-size:18px}
+.tile .bar{height:6px;background:var(--line)}
+
+.layout{display:flex;flex-wrap:wrap;align-items:flex-start;gap:20px}
+.facts{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:20px}
+.panel{padding:20px;display:flex;flex-direction:column;gap:14px}
+.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.fact-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.fact{padding:12px 14px;border-radius:10px;display:flex;flex-direction:column;gap:8px;
+background:var(--surface);border:1.5px solid var(--line)}
+.fact.is-found{background:var(--blue-tint);border-color:var(--blue-tint)}
+.fact.is-volunteered{background:var(--bg);border:1.5px dashed var(--line)}
+.fact.is-missed{border-color:#f4c3bd}
+.fact-top{display:flex;align-items:flex-start;gap:10px}
+.fact-icon{display:inline-flex;flex-shrink:0;margin-top:1px}
+.is-found .fact-icon{color:var(--blue)}
+.is-volunteered .fact-icon{color:var(--muted)}
+.is-missed .fact-icon{color:var(--red)}
+.fact-body{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.fact-text{margin:0;font-size:15px;line-height:1.4}
+.is-found .fact-text{color:var(--blue-ink)}
+.fact-cat{font-size:12px;color:var(--muted)}
+.q{margin:0 0 0 28px;padding:8px 12px;border-radius:8px;background:var(--surface);
+border:1px solid var(--line);font-size:14px;line-height:1.45}
+.q b{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:2px}
 .q a{color:inherit}
-.q.pat{border-color:var(--good)}
-.hint{margin:10px 0 0;font-size:14px;color:var(--muted)}
-.why{margin:8px 0 0;font-size:13px;color:var(--muted)}
-.flag{color:var(--warn);font-size:12px;font-weight:600}
-details summary{cursor:pointer;font-weight:600}
-.turn{padding:8px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:90px 1fr;gap:8px}
-.turn:target{background:var(--good-bg)}
-.turn .who{font-size:13px;color:var(--muted)}
-.turn.doc .who{color:var(--accent)}
-ul.obj{margin:0;padding-left:20px}
-@media (max-width:520px){.turn{grid-template-columns:1fr}.hero .big{font-size:44px}}
+.hint{margin:0 0 0 28px;font-size:14px;line-height:1.45;color:var(--ink-2)}
+.hint b{color:var(--red-ink)}
+.why{margin:0 0 0 28px;font-size:13px;line-height:1.45;color:var(--muted)}
+.flag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;
+background:var(--amber-tint);color:var(--amber-ink);font-size:11px;font-weight:700}
+ul.obj{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:15px;
+line-height:1.45}
+
+.conversation{flex:1 1 420px;min-width:0;position:sticky;top:20px;display:flex;
+flex-direction:column;max-height:calc(100vh - 40px)}
+.conversation-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+padding:18px 24px;border-bottom:1px solid var(--line)}
+.transcript{list-style:none;margin:0;padding:20px 24px;display:flex;flex-direction:column;
+gap:14px;overflow-y:auto}
+.msg{display:flex;flex-direction:column;gap:4px;scroll-margin:20px}
+.msg-doctor{align-items:flex-end}
+.msg-patient{align-items:flex-start}
+.msg .who{font-size:12px;color:var(--muted)}
+.bubble{max-width:85%;font-size:15px;line-height:1.45;padding:10px 14px;white-space:pre-wrap}
+.msg-doctor .bubble{background:var(--blue);color:#fff;border-radius:16px 16px 4px 16px}
+.msg-patient .bubble{background:var(--fill);color:var(--ink);border-radius:16px 16px 16px 4px}
+.msg:target .bubble{box-shadow:0 0 0 3px var(--blue-soft)}
+
+.empty{padding:40px;text-align:center;display:flex;flex-direction:column;gap:14px;
+align-items:center}
+.session-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.session-row{display:flex;align-items:center;gap:14px;padding:16px;border-radius:12px;
+background:var(--surface);border:1.5px solid var(--line);color:inherit;text-decoration:none}
+.session-row:hover{border-color:var(--blue-soft)}
+.session-row-text{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.session-row-name{font-size:16px;font-weight:600}
+.footnote{margin:0;font-size:13px;color:var(--muted)}
+@media (max-width:900px){.conversation{position:static;max-height:none}}
+@media (max-width:520px){.big{font-size:44px}}
+"""
+
+_FONTS = (
+    '<link rel="preconnect" href="https://fonts.googleapis.com">'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;'
+    '700&family=Space+Grotesk:wght@500;600;700&display=swap">'
+)
+
+# Same marks as frontend/src/icons.tsx.
+_LOGO = (
+    '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">'
+    '<rect width="28" height="28" rx="8" fill="#2B50D6"/><path d="M7 15h4l2-5 3 9 2-4h3" '
+    'fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+    "</svg>"
+)
+_CHECK = (
+    '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">'
+    '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7.5 12.5l3 3 6-6.5" '
+    'fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
+    "</svg>"
+)
+_CROSS = (
+    '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">'
+    '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" '
+    'fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>'
+)
+_CHEVRON = (
+    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9aa1ac" '
+    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M9 6l6 6-6 6"/></svg>'
+)
+
+
+def _page(title: str, body: str, head_extra: str = "") -> str:
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{escape(title)} · PatienOS</title>{head_extra}{_FONTS}<style>{_CSS}</style></head>
+<body><div class="page">
+<header class="topbar"><div class="topbar-inner">
+<a class="brand" href="{APP_URL}">{_LOGO}<span class="brand-name">PatienOS</span></a>
+<a class="btn-dark" href="{APP_URL}">Back to cases</a>
+</div></header>
+{body}
+</div></body></html>
 """
 
 
@@ -76,58 +202,62 @@ def _bar(t: Tally) -> str:
     return f'<div class="bar"><i style="width:{_pct(t):.0f}%"></i></div>'
 
 
-def _quote(kind: str, label: str, turn: int | None, text: str | None, verified: bool) -> str:
+def _quote(label: str, turn: int | None, text: str | None, verified: bool) -> str:
     if not text:
         return ""
     where = f' · <a href="#t{turn}">turn {turn}</a>' if turn else ""
-    flag = "" if verified else ' <span class="flag">⚠ not found verbatim in transcript</span>'
-    return (
-        f'<blockquote class="q {kind}"><b>{label}{where}{flag}</b>'
-        f"“{escape(text)}”</blockquote>"
-    )
+    flag = "" if verified else '<span class="flag">⚠ not found verbatim in transcript</span>'
+    return f'<blockquote class="q"><b>{label}{where}{flag}</b>“{escape(text)}”</blockquote>'
 
 
 def _fact(r: FactResult) -> str:
-    pill = (
-        '<span class="pill ok">✓ Uncovered</span>'
-        if r.uncovered
-        else '<span class="pill miss">✗ Missed</span>'
-    )
+    volunteered = r.uncovered and not r.student_quote
+    if not r.uncovered:
+        state, icon, badge = "is-missed", _CROSS, '<span class="chip chip-red">Missed</span>'
+    elif volunteered:
+        state, icon, badge = "is-volunteered", _CHECK, '<span class="badge">Unprompted</span>'
+    else:
+        state, icon, badge = "is-found", _CHECK, ""
+    category = CATEGORY_LABELS.get(r.category, r.category)
     parts = [
-        '<div class="card fact">',
-        f'<div class="top">{pill}<span class="id">{escape(r.category)} · {escape(r.fact_id)}</span></div>',
-        f'<p class="txt">{escape(r.fact)}</p>',
+        f'<li class="fact {state}"><div class="fact-top"><span class="fact-icon">{icon}</span>',
+        f'<div class="fact-body"><p class="fact-text">{escape(r.fact)}</p>',
+        f'<span class="fact-cat">{escape(category)}</span></div>{badge}</div>',
     ]
     if r.uncovered:
-        if r.student_quote:
+        if volunteered:
             parts.append(
-                _quote("doc", "You asked", r.student_turn, r.student_quote, r.student_quote_verified)
+                '<p class="why">The patient said this without being asked, so it shows '
+                "here but isn't something you uncovered.</p>"
             )
         else:
-            parts.append('<p class="hint">The patient volunteered this without being asked.</p>')
+            parts.append(
+                _quote("You asked", r.student_turn, r.student_quote, r.student_quote_verified)
+            )
         parts.append(
-            _quote("pat", "Patient said", r.patient_turn, r.patient_quote, r.patient_quote_verified)
+            _quote("Patient said", r.patient_turn, r.patient_quote, r.patient_quote_verified)
         )
     else:
         parts.append(
-            _quote("doc", "Closest question", r.student_turn, r.student_quote, r.student_quote_verified)
+            _quote("Closest question", r.student_turn, r.student_quote, r.student_quote_verified)
         )
         parts.append(f'<p class="hint"><b>How to uncover it:</b> {escape(r.reveal_when)}</p>')
     if r.rationale:
         parts.append(f'<p class="why">{escape(r.rationale)}</p>')
-    parts.append("</div>")
+    parts.append("</li>")
     return "\n".join(parts)
 
 
 def render_dashboard(report: DebriefReport) -> str:
     o = report.overall
     tiles = "\n".join(
-        f'<div class="card tile"><div class="t">{_LABELS[imp]}</div>'
+        f'<div class="tile"><span class="eyebrow">{_LABELS[imp]}</span>'
         f'<div class="n">{t.uncovered}<span>/{t.total}</span></div>{_bar(t)}</div>'
         for imp, t in report.by_importance.items()
         if t.total
     )
-    sections = []
+
+    panels = []
     for imp in Importance:
         group = [r for r in report.facts if r.importance == imp]
         if not group:
@@ -135,45 +265,99 @@ def render_dashboard(report: DebriefReport) -> str:
         # Missed first: that's what the student needs to learn from.
         group.sort(key=lambda r: r.uncovered)
         t = report.by_importance[imp]
-        sections.append(f"<h2>{_LABELS[imp]} facts · {t.uncovered}/{t.total}</h2>")
-        sections.extend(_fact(r) for r in group)
-
-    transcript = "\n".join(
-        f'<div class="turn {"doc" if t.speaker == "Doctor" else "pat"}" id="t{t.index}">'
-        f'<div class="who">[{t.index}] {escape(t.speaker)}</div><div>{escape(t.text)}</div></div>'
-        for t in report.transcript
-    )
-    objectives = ""
+        items = "\n".join(_fact(r) for r in group)
+        panels.append(
+            f'<section class="card panel" aria-labelledby="h-{imp.value}">'
+            f'<div class="panel-head"><h2 id="h-{imp.value}" class="title-sm">'
+            f"{_LABELS[imp]} facts</h2>"
+            f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></div>'
+            f'<ul class="fact-list">{items}</ul></section>'
+        )
     if report.learning_objectives:
         items = "".join(f"<li>{escape(x)}</li>" for x in report.learning_objectives)
-        objectives = f'<h2>Learning objectives</h2><div class="card"><ul class="obj">{items}</ul></div>'
+        panels.append(
+            '<section class="card panel"><h2 class="title-sm">Learning objectives</h2>'
+            f'<ul class="obj">{items}</ul></section>'
+        )
 
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Session debrief</title><style>{_CSS}</style></head>
-<body><main>
-<header>
-<h1>Session debrief</h1>
-<p>{escape(report.case_title)}</p>
-<p>Personality: {escape(report.personality_id)} · {len(report.transcript)} turns ·
-{escape(report.created_at)} · session {escape(report.session_id)}</p>
-</header>
+    transcript = "\n".join(
+        f'<li class="msg {"msg-doctor" if t.speaker == "Doctor" else "msg-patient"}" id="t{t.index}">'
+        f'<span class="who">{"You" if t.speaker == "Doctor" else "Patient"} · turn {t.index}</span>'
+        f'<span class="bubble">{escape(t.text)}</span></li>'
+        for t in report.transcript
+    )
+    date = report.created_at[:16].replace("T", " ")
 
-<section class="card hero">
-<div><div class="lbl">Hidden patient facts uncovered</div>
-<div class="big">{o.uncovered}<span>/{o.total}</span></div></div>
-<div class="grow">{_bar(o)}<p class="why">{o.total - o.uncovered} missed</p></div>
-</section>
+    body = f"""<main class="wrap">
+<div class="intro">
+<p class="eyebrow">Session debrief</p>
+<h1 class="display">{escape(report.case_title)}</h1>
+<div class="meta">
+<span class="chip">Personality: {escape(report.personality_id)}</span>
+<span class="chip">{len(report.transcript)} turns</span>
+<span class="chip">{escape(date)}</span>
+</div>
+</div>
+
+<section class="card score" aria-label="Score">
+<div class="score-main">
+<span class="eyebrow">Hidden patient facts uncovered</span>
+<div class="big">{o.uncovered}<span>/{o.total}</span></div>
+{_bar(o)}
+<span class="muted small">{o.total - o.uncovered} missed</span>
+</div>
 <div class="tiles">{tiles}</div>
+</section>
 
-{"".join(sections)}
+<div class="layout">
+<div class="facts">
+{"".join(panels)}
+</div>
+<section class="card conversation" aria-labelledby="conversation-title">
+<div class="conversation-head">
+<h2 id="conversation-title" class="title-sm">Conversation</h2>
+<span class="chip">{len(report.transcript)} turns</span>
+</div>
+<ol class="transcript">{transcript}</ol>
+</section>
+</div>
 
-{objectives}
+<p class="footnote">Judged by {escape(report.model)}. Counts come from the case's importance
+labels; quotes marked ⚠ could not be matched to the transcript. Session
+{escape(report.session_id)}.</p>
+</main>"""
+    return _page("Session debrief", body)
 
-<h2>Transcript</h2>
-<details class="card" open><summary>Full transcript</summary>{transcript}</details>
-<p class="why">Judged by {escape(report.model)}. Counts are computed from the case's
-importance labels; quotes marked ⚠ could not be matched to the transcript.</p>
-</main></body></html>
-"""
+
+def render_index(sessions: list[str]) -> str:
+    """The list at /debrief, newest first."""
+    if sessions:
+        rows = "".join(
+            f'<li><a class="session-row" href="/debrief/{escape(s)}">'
+            f'<span class="session-row-text"><span class="session-row-name">{escape(s)}</span>'
+            f"</span>{_CHEVRON}</a></li>"
+            for s in sessions
+        )
+        content = f'<ul class="session-list">{rows}</ul>'
+    else:
+        content = (
+            '<div class="card empty"><p class="muted">No debriefs yet. Finish a consultation '
+            f'first.</p><a class="btn-primary" href="{APP_URL}">Start a consultation</a></div>'
+        )
+    body = (
+        '<main class="wrap"><div class="intro"><h1 class="display">Session debriefs</h1>'
+        f"</div>{content}</main>"
+    )
+    return _page("Session debriefs", body)
+
+
+def render_pending() -> str:
+    """Shown while the debrief is still being prepared; reloads itself."""
+    body = (
+        '<main class="wrap"><div class="card empty">'
+        '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>Preparing</span>'
+        '<h1 class="title-sm">Your debrief is being prepared</h1>'
+        '<p class="muted">This takes a few seconds after the consultation ends. '
+        "The page refreshes on its own.</p></div></main>"
+    )
+    return _page("Preparing debrief", body, '<meta http-equiv="refresh" content="4">')

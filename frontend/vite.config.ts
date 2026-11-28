@@ -14,6 +14,7 @@ export default defineConfig({
       "/api": backend,
       "/start": backend,
       "/sessions": backend,
+      "/debrief": backend,
     },
   },
 });
