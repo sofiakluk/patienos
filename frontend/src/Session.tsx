@@ -30,11 +30,18 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
     await c.sendText(text);
   }
 
-  // Ending stays on this screen (status turns "ended") so the debrief link shows;
-  // the same button then leads back to the cases.
+  // Ending goes straight to the debrief, which shows "being prepared" and reloads
+  // itself until the report is ready. With no doctor turn there is nothing to
+  // grade (no report is ever written), so it goes back to the cases instead.
+  // After an error or a server-side hang-up, the same button leads back to the cases.
   async function endOrLeave() {
-    if (c.status === "ended" || c.status === "error") onLeave();
-    else await c.end();
+    if (c.status === "ended" || c.status === "error") {
+      onLeave();
+      return;
+    }
+    await c.end();
+    if (turns > 0) window.location.assign(debriefUrl(conversationId));
+    else onLeave();
   }
 
   return (
@@ -68,7 +75,7 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
         <div className="notice banner ended-banner" role="status">
           <span>The consultation has ended. Your debrief is ready in a few seconds.</span>
           {turns > 0 && (
-            <a className="btn-primary btn-sm" href={`/debrief/${encodeURIComponent(conversationId)}`}>
+            <a className="btn-primary btn-sm" href={debriefUrl(conversationId)}>
               View debrief
               <ArrowIcon />
             </a>
@@ -159,6 +166,9 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
     </div>
   );
 }
+
+/** The post-call debrief, served by the backend (not part of this app). */
+const debriefUrl = (conversationId: string) => `/debrief/${encodeURIComponent(conversationId)}`;
 
 // No counts or totals: how many facts exist would hint at what is left to find.
 function FactMapPanel({ unlocked, newIds }: { unlocked: Fact[]; newIds: string[] }) {
