@@ -28,6 +28,11 @@
         "id": "jaundice",
         "description": "yellow sclera noticed ~2 months ago by wife, now skin yellow",
         "say_as": "Ingrid noticed my eyes went a bit yellow. Two months ago or so. Now I look like a banana."
+      },
+      {
+        "id": "fatigue",
+        "description": "progressive fatigue for 2 months",
+        "say_as": "Tired. Properly tired. I nap after lunch now. Never did that."
       }
     ]
   },
@@ -36,7 +41,7 @@
       "id": "pain",
       "category": "symptom",
       "fact": "no abdominal pain; occasional dull ache in upper back for 3 weeks",
-      "reveal_when": "asked about pain",
+      "reveal_when": "asked specifically about pain, aches or the back",
       "say_as": "No pain, which is good, isn't it? Well, a bit of an ache in my back sometimes. Gardening, probably.",
       "importance": "critical"
     },
@@ -47,13 +52,15 @@
       "reveal_when": "asked about urine, stools or toilet habits",
       "say_as": "My water's dark, like tea. And, sorry, the other end is pale and it floats. Smells terrible.",
       "guarded_answer": "Everything's fine down there.",
-      "importance": "relevant"
+      "importance": "relevant",
+      "min_trust": 30,
+      "max_shame": 55
     },
     {
       "id": "itch",
       "category": "symptom",
       "fact": "generalised itching for 3 weeks",
-      "reveal_when": "asked about skin or itching",
+      "reveal_when": "asked specifically about skin, itching or scratching",
       "say_as": "I itch all over. Like ants under the skin.",
       "importance": "relevant"
     },
@@ -64,14 +71,6 @@
       "reveal_when": "asked about weight",
       "say_as": "I've had to make a new hole in my belt. Seven kilos, maybe. Ingrid's thrilled. Well, she was.",
       "importance": "critical"
-    },
-    {
-      "id": "fatigue",
-      "category": "symptom",
-      "fact": "progressive fatigue for 2 months",
-      "reveal_when": "asked about energy or how he has been",
-      "say_as": "Tired. Properly tired. I nap after lunch now. Never did that.",
-      "importance": "relevant"
     },
     {
       "id": "smoking",
@@ -177,7 +176,8 @@
       "say_as": "My mother had cancer in her stomach. She was 74. It was quick.",
       "guarded_answer": "Nothing special.",
       "sensitivity": "sensitive",
-      "importance": "relevant"
+      "importance": "relevant",
+      "min_trust": 45
     },
     {
       "id": "ice_idea",
@@ -193,7 +193,9 @@
       "fact": "Underneath the jokes: cancer, like his mother. Missing the Toronto trip.",
       "reveal_when": "The doctor asks what worries you or how you feel about all this.",
       "sensitivity": "sensitive",
-      "importance": "relevant"
+      "importance": "relevant",
+      "guarded_answer": "Honestly? I'd just like to be on that plane in six weeks.",
+      "min_trust": 55
     },
     {
       "id": "ice_expectation",
@@ -250,8 +252,198 @@
     "medical terms he would not know (e.g. 'adenocarcinoma', 'obstructive jaundice')",
     "his diagnosis before the doctor tells him"
   ],
+  "feelings": {
+    "start": {
+      "trust": 55,
+      "fear": 45,
+      "anger": 0,
+      "sadness": 20,
+      "shame": 35,
+      "confusion": 10,
+      "hope": 55,
+      "energy": 55
+    },
+    "loss_aversion": 1.3,
+    "tau_s": {
+      "fear": 25
+    },
+    "lasting": {
+      "fear": 0.4
+    },
+    "effects": {
+      "bad_news_blunt": {
+        "fear": 25,
+        "trust": -10,
+        "sadness": 25,
+        "hope": -25,
+        "confusion": 20
+      },
+      "bad_news_plain": {
+        "fear": 20,
+        "sadness": 25,
+        "hope": -20
+      },
+      "jargon": {
+        "confusion": 18,
+        "fear": 10,
+        "trust": -5
+      },
+      "hope_given": {
+        "hope": 35,
+        "fear": -15,
+        "trust": 10
+      },
+      "empathy": {
+        "trust": 10,
+        "fear": -10,
+        "sadness": 5
+      },
+      "warning_shot": {
+        "fear": 8,
+        "trust": 5
+      }
+    },
+    "triggers": [
+      {
+        "id": "mentions_mother",
+        "description": "doctor mentions his mother or a family history of cancer",
+        "effect": {
+          "sadness": 15,
+          "fear": 10
+        }
+      },
+      {
+        "id": "mentions_spread",
+        "description": "doctor says 'spread', 'metastasis' or talks about how long he has",
+        "effect": {
+          "fear": 15,
+          "hope": -10
+        }
+      },
+      {
+        "id": "euphemism_only",
+        "description": "doctor only says 'growth', 'lesion' or 'shadow' and avoids saying what it is",
+        "effect": {
+          "fear": 10,
+          "trust": -6,
+          "confusion": 8
+        }
+      },
+      {
+        "id": "offers_ingrid",
+        "description": "doctor offers to bring his wife Ingrid in or to explain it all again with her",
+        "effect": {
+          "trust": 8,
+          "fear": -6
+        }
+      }
+    ],
+    "bands": {
+      "fear": [
+        {
+          "at": 0,
+          "label": "LOW",
+          "text": "chatty and organised; jokes, talks about Toronto, asks about the plan"
+        },
+        {
+          "at": 50,
+          "label": "MEDIUM",
+          "text": "the jokes stop; short direct questions, repeats 'Right.', scratches his arm"
+        },
+        {
+          "at": 70,
+          "label": "HIGH",
+          "text": "long silences, voice drops; 'Sorry. Give me a minute.' Can't take in numbers or plans; asks for Ingrid"
+        }
+      ],
+      "trust": [
+        {
+          "at": 0,
+          "label": "LOW",
+          "text": "politely formal, stops asking, talks about Toronto instead"
+        },
+        {
+          "at": 35,
+          "label": "MEDIUM",
+          "text": "polite and cooperative, keeps his worries to himself"
+        },
+        {
+          "at": 60,
+          "label": "HIGH",
+          "text": "treats the doctor as an ally; asks straight out 'Is it cancer? Can they operate?'"
+        }
+      ],
+      "sadness": [
+        {
+          "at": 0,
+          "label": "LOW",
+          "text": "composed"
+        },
+        {
+          "at": 40,
+          "label": "MEDIUM",
+          "text": "thinks of his mother, Ingrid and his grandson Leo; voice thick"
+        },
+        {
+          "at": 65,
+          "label": "HIGH",
+          "text": "close to tears; 'My mother had this. It was three months.'"
+        }
+      ],
+      "anger": [
+        {
+          "at": 0,
+          "label": "LOW",
+          "text": "never angry at the doctor"
+        },
+        {
+          "at": 25,
+          "label": "MEDIUM",
+          "text": "controlled frustration at the delay: 'Two months. Right.'"
+        }
+      ],
+      "hope": [
+        {
+          "at": 0,
+          "label": "LOW",
+          "text": "fatalistic: assumes it's like his mother"
+        },
+        {
+          "at": 35,
+          "label": "MEDIUM",
+          "text": "clinging to 'gallstones, hopefully'"
+        },
+        {
+          "at": 60,
+          "label": "HIGH",
+          "text": "'So there's... there's something they can do.' Asks about next steps"
+        }
+      ]
+    },
+    "moments": [
+      {
+        "id": "asks_straight",
+        "when": "fear >= 50 and trust >= 60",
+        "say": "Ask straight out whether it is cancer and whether they can operate."
+      },
+      {
+        "id": "mother",
+        "when": "sadness >= 45 and trust >= 50",
+        "say": "Say quietly that your mother had something like this, and it was very quick.",
+        "fact_id": "family_history"
+      },
+      {
+        "id": "ingrid",
+        "when": "fear >= 65",
+        "say": "Ask whether this could all be explained again when Ingrid is here, because you won't remember half of it."
+      }
+    ],
+    "walk_out_anger": null
+  },
   "voice": {
-    "cartesia_voice_id": null
+    "cartesia_voice_id": "ed82c17b-4704-4d34-be43-5d19065acdf1",
+    "speed": 0.95,
+    "expressiveness": 0.8
   },
   "instructor_only": {
     "diagnosis": "Adenocarcinoma of the pancreatic head (3 cm mass on CT, CA 19-9 raised, no distant metastases seen on CT chest/abdomen -> referred to pancreatic surgery MDT to assess for Whipple procedure). Not yet histologically confirmed (EUS biopsy pending).",
@@ -274,6 +466,20 @@
       "Dombrowski et al., Educational Case: Pancreatic Adenocarcinoma, Acad Pathol 2020 (https://pmc.ncbi.nlm.nih.gov/articles/PMC7488603/): 67-year-old man, yellow eyes for 2 months, fatigue, reduced appetite, dark urine, pale stools, ~7 kg weight loss, regular beer drinking, painless jaundice, CT hypoattenuating pancreatic head lesion",
       "Aloraini et al., Multifocal Primary Pancreatic Adenocarcinoma, Cureus 2023 (https://pmc.ncbi.nlm.nih.gov/articles/PMC10714074/): painless jaundice for weeks, foul-smelling stool, weight loss, diabetes + hypertension background, CA 19-9 and CEA elevated, resectable head mass",
       "Johnson et al., Cholangio-Conundrum: Painless Jaundice case series, Case Rep Pancreat Cancer 2015 (https://pmc.ncbi.nlm.nih.gov/articles/PMC6319673/): 70-year-old smoker with diabetes, weight loss, fatigue, painless jaundice, pancreatic head mass; pathway via ERCP/EUS"
+    ],
+    "vitals": {
+      "heart_rate": "78/min, regular",
+      "blood_pressure": "138/82 mmHg",
+      "respiratory_rate": "14/min",
+      "oxygen_saturation": "98% on room air",
+      "temperature": "36.9 C"
+    },
+    "exam_findings": [
+      "Jaundiced skin and sclerae",
+      "Scratch marks on arms and back",
+      "Palpable, non-tender gallbladder (Courvoisier sign)",
+      "No hepatomegaly, no ascites",
+      "No lymphadenopathy"
     ]
   }
 }

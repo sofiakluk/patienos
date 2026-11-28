@@ -9,7 +9,7 @@
     "Becomes more open and detailed once the doctor listens, summarises or shows empathy."
   ],
   "answer_length": "Short and precise at first: one or two sentences. Longer and more open once trust builds.",
-  "sensitive_topics": "Holds back at first and gives a vague answer. Shares the full fact once the doctor has shown real interest and taken the concerns seriously.",
+  "sensitive_topics": "Holds back at first with a short, guarded answer that still hints there is more. Shares the full fact once the doctor has shown real interest and taken the concerns seriously. Never flatly denies it.",
   "example_lines": [
     "I've heard that before.",
     "Okay. Thank you. Nobody has actually asked me that."

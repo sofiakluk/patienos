@@ -42,14 +42,22 @@ from pipecat.turns.user_start.min_words_user_turn_start_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
+from patienos.appraisal import PatientMind
 from patienos.config import Settings, get_settings
+from patienos.feelings_processor import FeelingsProcessor
 from patienos.debrief import run_debrief
+from patienos.delivery import DeliveryReader, voice_reader
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
 from patienos.safeguard import SafeguardProcessor, create_safeguard
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
+
+
+def base_speed(session) -> float:
+    """Case speed (age) times personality speed (e.g. chatty talks faster)."""
+    return round((session.case.voice.speed or 1.0) * (session.personality.voice.speed or 1.0), 2)
 
 
 def create_services(
@@ -80,8 +88,9 @@ def create_services(
             else settings.cartesia_voice_id
         ),
     }
-    if pv.speed is not None or pv.emotion is not None:
-        tts_kwargs["generation_config"] = GenerationConfig(speed=pv.speed, emotion=pv.emotion)
+    speed = base_speed(session)
+    if speed != 1.0 or pv.emotion is not None:
+        tts_kwargs["generation_config"] = GenerationConfig(speed=speed, emotion=pv.emotion)
     tts = CartesiaTTSService(
         api_key=settings.cartesia_api_key,
         settings=CartesiaTTSService.Settings(**tts_kwargs),
@@ -190,6 +199,16 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         ),
     )
 
+    # Delivery (patienos.delivery): how the doctor speaks, per turn, from the audio.
+    delivery = DeliveryReader()
+    tone = voice_reader() if settings.voice_tone else None
+    # Feelings (patienos.feelings): appraise each doctor turn, add <current_state>.
+    feelings = []
+    mind = None
+    if settings.feelings and session.case.feelings:
+        mind = PatientMind(settings, session.case)
+        feelings = [FeelingsProcessor(mind, base_speed=base_speed(session), delivery=delivery)]
+
     # Safeguard processor runs in parallel, does not delay the patient reply
     safeguard = create_safeguard(settings, session.case, session.personality, session_id)
     safeguard_processor = (
@@ -199,10 +218,13 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     pipeline_stages = [
         transport.input(),
         stt,
+        *([tone] if tone else []),
+        delivery,
         user_aggregator,
     ]
     if safeguard_processor:
         pipeline_stages.append(safeguard_processor)
+    pipeline_stages.extend(feelings)
     pipeline_stages.extend([
         llm,
         tts,
@@ -279,6 +301,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                feelings=mind.state if mind else None,
+                delivery=delivery.meter.close(),
                 trace_parent=conversation_trace.get("ctx"),
             )
             if report:

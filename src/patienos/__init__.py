@@ -42,7 +42,12 @@ def _add_debrief_routes(settings) -> None:
     from pipecat.runner.run import app
 
     from patienos.dashboard import render_dashboard, render_index, render_pending
-    from patienos.debrief import load_report
+    from patienos.debrief import load_report, sample_report
+
+    @app.get("/debrief-test", response_class=HTMLResponse, include_in_schema=False)
+    async def debrief_test() -> str:
+        """A sample debrief (scripted talk, real feelings engine) to style the page without a call."""
+        return render_dashboard(sample_report(settings))
 
     @app.get("/debrief", response_class=HTMLResponse, include_in_schema=False)
     async def debrief_index() -> str:

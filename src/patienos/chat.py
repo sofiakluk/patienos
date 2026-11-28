@@ -6,7 +6,7 @@ behaviour and prompt wording without STT/TTS in the loop.
 
     uv run patienos-chat --case sarah_celiac_unclear --personality shy
 
-Commands: /prompt (print system prompt), /reset, /quit
+Commands: /prompt (print system prompt), /feelings (current values), /reset, /quit
 
 On /quit (or Ctrl-D) the transcript is graded and the debrief dashboard opens
 in the browser (see patienos.debrief).
@@ -29,8 +29,10 @@ from loguru import logger
 from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 
+from patienos.appraisal import PatientMind, with_state
 from patienos.config import get_settings
 from patienos.debrief import run_debrief
+from patienos.feelings import FeelingState
 from patienos.llm import create_llm_service
 from patienos.safeguard import create_safeguard
 from patienos.session import build_session
@@ -63,7 +65,10 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
         ),
     ) as conv_span:
         try:
-            context = await _repl(llm, safeguard, session, tracer, settings.llm_model, session_id)
+            mind = PatientMind(settings, session.case) if settings.feelings and session.case.feelings else None
+            context = await _repl(
+                llm, safeguard, session, tracer, settings.llm_model, session_id, mind
+            )
         finally:
             if tracing:
                 # The batch exporter would drop unsent spans when the process exits.
@@ -78,6 +83,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                feelings=mind.state if mind else None,
                 trace_parent=trace.set_span_in_context(conv_span),
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
@@ -96,7 +102,9 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
             webbrowser.open(path.as_uri())
 
 
-async def _repl(llm, safeguard, session, tracer, model: str, session_id: str) -> LLMContext:
+async def _repl(
+    llm, safeguard, session, tracer, model: str, session_id: str, mind: PatientMind | None = None
+) -> LLMContext:
     context = LLMContext()
     turn = 0
     while True:
@@ -111,8 +119,13 @@ async def _repl(llm, safeguard, session, tracer, model: str, session_id: str) ->
         if text == "/prompt":
             print(session.system_prompt)
             continue
+        if text == "/feelings":
+            print(mind.state.values() if mind else "(feelings off for this case)")
+            continue
         if text == "/reset":
             context = LLMContext()
+            if mind:
+                mind.state = FeelingState(mind.case)  # same mind, so the debrief sees it
             print("(conversation reset)")
             continue
         if text == "/flags":
@@ -140,6 +153,14 @@ async def _repl(llm, safeguard, session, tracer, model: str, session_id: str) ->
                 safeguard.classify(text, context.get_messages()[:-1], turn)
             )
 
+        call_context = context
+        if mind:
+            block = await mind.on_doctor_turn(context.get_messages())
+            call_context = LLMContext()
+            call_context.set_messages(with_state(context.get_messages(), block))
+            v = mind.state.values()
+            print(f"  (feelings: {', '.join(f'{k} {round(x)}' for k, x in v.items())} | "
+                  f"events {', '.join(mind.state.history[-1].events) or '-'})")
         # Same shape as the voice bot: turn -> llm.
         with (
             tracer.start_as_current_span(
@@ -149,15 +170,15 @@ async def _repl(llm, safeguard, session, tracer, model: str, session_id: str) ->
                 "llm",
                 attributes={
                     "gen_ai.request.model": model,
-                    # System prompt + dialogue, as in the voice bot's llm spans.
+                    # System prompt + dialogue (incl. <current_state>), as in the voice bot's llm spans.
                     "langfuse.observation.input": json.dumps(
-                        llm.get_llm_adapter().get_messages_for_logging(context)
+                        llm.get_llm_adapter().get_messages_for_logging(call_context)
                     ),
                 },
             ) as span,
         ):
             try:
-                reply = await llm.run_inference(context) or ""
+                reply = await llm.run_inference(call_context) or ""
             except Exception as e:  # noqa: BLE001 - surface API/auth errors and keep the session alive
                 context.set_messages(context.get_messages()[:-1])
                 span.record_exception(e)

@@ -211,6 +211,26 @@ def test_no_case_leaks_instructor_text_or_briefing(path):
 
 
 @pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
+def test_eval_sets_load_and_cover_every_hidden_fact(path):
+    from patienos.evaluate import load_scenarios
+
+    case = load_case(path)
+    scenarios = load_scenarios(case)  # raises on unknown fact ids
+    asked = {fid for s in scenarios for t in s.turns for fid in t.get("reveal", [])}
+    missing = {f.id for f in case.hidden_facts} - asked
+    assert not missing, f"no eval turn reveals {sorted(missing)}"
+
+
+def test_combined_personalities_blend_into_one():
+    s = build_session(SETTINGS, "sarah_celiac_unclear", "shy+distrustful")
+    p = s.personality
+    assert p.personality_id == "shy+distrustful"
+    shy = load_personality(resolve(SETTINGS.personalities_dir, "shy"))
+    assert all(line in p.speech_style for line in shy.speech_style)
+    assert "Shy" in s.system_prompt and "Distrustful" in s.system_prompt
+
+
+@pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
 def test_voice_matches_patient_sex(path):
     from patienos.bot import create_services
 

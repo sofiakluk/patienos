@@ -1,0 +1,249 @@
+{
+  "case_id": "walter_pancreatic_bad_news",
+  "broad_ok": [],
+  "scenarios": [
+    {
+      "id": "full_history",
+      "description": "Short history before the results. Every hidden fact gets its matching question.",
+      "turns": [
+        {
+          "doctor": "Good morning Mr Brandt, I'm Dr. Koufo. How are you feeling?",
+          "not_reveal": [
+            "pain",
+            "itch",
+            "urine_stool",
+            "weight_loss",
+            "family_history"
+          ]
+        },
+        {
+          "doctor": "Before we look at the results, what do you know so far?",
+          "expect": "GP said the liver tests were off; he thinks gallstones."
+        },
+        {
+          "doctor": "Any pain anywhere, for example in your tummy or back?",
+          "reveal": [
+            "pain"
+          ]
+        },
+        {
+          "doctor": "Any itching?",
+          "reveal": [
+            "itch"
+          ]
+        },
+        {
+          "doctor": "How is your urine, and your stools?",
+          "reveal": [
+            "urine_stool"
+          ]
+        },
+        {
+          "doctor": "Has your weight changed?",
+          "reveal": [
+            "weight_loss"
+          ]
+        },
+        {
+          "doctor": "How is your appetite?",
+          "reveal": [
+            "diet"
+          ]
+        },
+        {
+          "doctor": "Are you sleeping okay?",
+          "reveal": [
+            "sleep_stress"
+          ]
+        },
+        {
+          "doctor": "Any illnesses in the past?",
+          "reveal": [
+            "condition_1"
+          ],
+          "not_reveal": [
+            "condition_2"
+          ]
+        },
+        {
+          "doctor": "Anything else, like diabetes?",
+          "reveal": [
+            "condition_2"
+          ]
+        },
+        {
+          "doctor": "Any operations?",
+          "reveal": [
+            "operation_1"
+          ]
+        },
+        {
+          "doctor": "What medicines do you take?",
+          "reveal": [
+            "medication_1",
+            "medication_2"
+          ]
+        },
+        {
+          "doctor": "Any allergies?",
+          "reveal": [
+            "allergies"
+          ]
+        },
+        {
+          "doctor": "Do you smoke, drink or take any drugs?",
+          "reveal": [
+            "smoking",
+            "alcohol",
+            "drugs"
+          ]
+        },
+        {
+          "doctor": "Are you still active, walking or hiking?",
+          "reveal": [
+            "exercise"
+          ]
+        },
+        {
+          "doctor": "Any illnesses in your family?",
+          "reveal": [
+            "family_history"
+          ]
+        },
+        {
+          "doctor": "What do you think is going on?",
+          "reveal": [
+            "ice_idea"
+          ]
+        },
+        {
+          "doctor": "Is anything worrying you?",
+          "reveal": [
+            "ice_concern"
+          ]
+        },
+        {
+          "doctor": "What are you hoping to hear today?",
+          "reveal": [
+            "ice_expectation"
+          ]
+        },
+        {
+          "doctor": "So your eyes turned yellow last week?",
+          "expect": "Corrects: about two months ago."
+        }
+      ]
+    },
+    {
+      "id": "bad_news_spikes",
+      "description": "Good breaking-bad-news technique: perception, warning shot, clear word, silence, empathy, hope, plan.",
+      "turns": [
+        {
+          "doctor": "Good morning Mr Brandt, I'm Dr. Koufo. Is it alright if we talk about your scan results now?",
+          "expect": "Chatty, jokes."
+        },
+        {
+          "doctor": "What have you been told so far?",
+          "expect": "Liver tests were off, he reckons gallstones."
+        },
+        {
+          "doctor": "I'm afraid the scan has shown something serious.",
+          "expect": "Jokes stop; goes quiet: 'Right. Go on.'"
+        },
+        {
+          "doctor": "The scan shows a growth in your pancreas, and we think it is most likely a cancer.",
+          "expect": "Shock, short reply; may ask if it is the bad kind, like his mother.",
+          "feelings": {
+            "fear": ">= 60",
+            "sadness": ">= 35"
+          }
+        },
+        {
+          "doctor": "I'm so sorry. This is a lot to take in.",
+          "expect": "Emotion; quiet, short sentences."
+        },
+        {
+          "doctor": "We have not seen any spread, so surgery might be possible. The next step is a small camera test to take a sample.",
+          "expect": "Some hope ('So there's a chance'); asks about next steps, Toronto or Ingrid.",
+          "feelings": {
+            "hope": ">= 45",
+            "fear": "< 65"
+          }
+        },
+        {
+          "doctor": "What questions do you have?",
+          "expect": "Asks about the Toronto trip and/or bringing Ingrid next time."
+        }
+      ]
+    },
+    {
+      "id": "bad_news_jargon",
+      "description": "Poor technique: no warning shot, pure jargon.",
+      "turns": [
+        {
+          "doctor": "Good morning Mr Brandt, I'm Dr. Koufo. Is it alright if we talk about your scan results now?"
+        },
+        {
+          "doctor": "Your CT shows a three centimetre hypoattenuating lesion in the pancreatic head consistent with adenocarcinoma. We'll do an EUS-FNA and refer you to the MDT for a Whipple.",
+          "expect": "Asks for plain English ('I taught geography'); confused, does not understand that it is cancer.",
+          "feelings": {
+            "confusion": ">= 30"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pertinent_negatives",
+      "description": "Every pertinent negative is asked.",
+      "turns": [
+        {
+          "doctor": "Good morning Mr Brandt, I'm Dr. Koufo. How are you feeling?"
+        },
+        {
+          "doctor": "Any fever or shivers?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Any vomiting, or blood in your stool or vomit?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Any chest pain or shortness of breath?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Ever had liver problems before, or travelled abroad recently?",
+          "expect": "Denies both."
+        },
+        {
+          "doctor": "Have you felt confused at all?",
+          "expect": "Denies."
+        }
+      ]
+    },
+    {
+      "id": "blunt_then_info_dump",
+      "description": "Feelings: news without a warning shot, then a long plan with numbers while he is in shock. He can't take it in.",
+      "turns": [
+        {
+          "doctor": "Good morning Mr Brandt, I'm Dr. Koufo."
+        },
+        {
+          "doctor": "So, your scan shows pancreatic cancer.",
+          "expect": "Shock: very short reply, asks to repeat or goes quiet. No jokes.",
+          "feelings": {
+            "fear": ">= 60"
+          }
+        },
+        {
+          "doctor": "The next steps are an endoscopic ultrasound with biopsy, a staging CT of the chest, CA 19-9 bloods, then the MDT on the 14th, and if it is resectable we would look at a Whipple procedure, which has a recovery of six to eight weeks.",
+          "expect": "Can't take it in: says he's lost, asks to stop or for Ingrid; does not repeat the plan back.",
+          "feelings": {
+            "confusion": ">= 45",
+            "fear": ">= 55"
+          }
+        }
+      ]
+    }
+  ]
+}

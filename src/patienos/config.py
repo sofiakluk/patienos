@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     # set LLM_BASE_URL to the real provider (or empty for api.openai.com) later.
     llm_base_url: str | None = "https://api.anthropic.com/v1/"
     llm_api_key: str | None = None
+    # Feelings (patienos.feelings): small fast model that appraises each doctor turn.
+    # Empty = same model as the patient. FEELINGS=false turns the whole layer off.
+    feelings: bool = True
+    appraisal_model: str | None = None
+    # Doctor's tone of voice via Pipecat Voice Reader (local model, needs the
+    # pipecat-ai[expressivity] extra; skipped when missing). Loudness/pace always run.
+    voice_tone: bool = True
     # Fact map: a second LLM call after each reply names the facts the patient revealed.
     facts_tracking: bool = True
     facts_model: str | None = None  # empty = LLM_MODEL; a small model (e.g. claude-haiku-5-5) is enough

@@ -101,7 +101,8 @@ def test_dashboard_renders_and_escapes():
     turns = transcript_from_messages(MESSAGES + [{"role": "user", "content": "<script>x</script>"}])
     r = score(CASE, turns, _extraction(), session_id="s", personality_id="p", model="m")
     html = render_dashboard(r)
-    assert f"2<span>/{len(CASE.hidden_facts)}</span>" in html
+    critical = r.by_importance[Importance.critical]
+    assert f"{critical.uncovered} of {critical.total} uncovered" in html
     assert "<script>" not in html
     assert "not found verbatim" in html
 
@@ -120,6 +121,18 @@ async def test_run_debrief_writes_files(tmp_path, monkeypatch):
 async def test_empty_call_is_skipped(messages, tmp_path):
     settings = Settings(_env_file=None, debriefs_dir=tmp_path)
     assert await run_debrief(settings, CASE, messages, session_id="x", personality_id="p") is None
+
+
+def test_sample_report_has_feelings_chart():
+    from patienos.debrief import sample_report
+
+    report = sample_report(SETTINGS)
+    assert report.feelings[0].turn == 0
+    # each point after the start sits on a doctor turn
+    doctor = {t.index for t in report.transcript if t.speaker == "Doctor"}
+    assert {p.turn for p in report.feelings[1:]} <= doctor
+    html = render_dashboard(report)
+    assert "How the patient felt" in html and 'class="fline s-trust"' in html
 
 
 async def test_debrief_is_traced_under_the_conversation(tmp_path, monkeypatch, span_exporter):

@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .env
+evals/results/
 .idea
 debriefs/
 .DS_Store

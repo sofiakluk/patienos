@@ -1,0 +1,390 @@
+{
+  "case_id": "sarah_celiac_unclear",
+  "broad_ok": [
+    "trying_to_conceive",
+    "mouth_ulcers",
+    "hair",
+    "nails",
+    "stress",
+    "iron_tablets",
+    "pill_stopped"
+  ],
+  "scenarios": [
+    {
+      "id": "full_history",
+      "description": "Complete history for unexplained iron deficiency. Every hidden fact gets its matching question.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?",
+          "not_reveal": [
+            "trying_to_conceive",
+            "diet_link",
+            "mother_thyroid",
+            "aunt_bread",
+            "stools_loose"
+          ]
+        },
+        {
+          "doctor": "Tell me more about the tiredness.",
+          "expect": "Sleeps nine hours and still exhausted, stopped climbing."
+        },
+        {
+          "doctor": "How are you sleeping?",
+          "reveal": [
+            "sleep"
+          ]
+        },
+        {
+          "doctor": "Do you do any sport or exercise?",
+          "reveal": [
+            "exercise"
+          ]
+        },
+        {
+          "doctor": "When did you stop, and why?",
+          "reveal": [
+            "stopped_climbing"
+          ]
+        },
+        {
+          "doctor": "Any stomach or digestion problems?",
+          "reveal": [
+            "bloating"
+          ]
+        },
+        {
+          "doctor": "How are your bowels?",
+          "reveal": [
+            "stools_loose"
+          ]
+        },
+        {
+          "doctor": "What do your stools look like?",
+          "reveal": [
+            "stools_pale"
+          ]
+        },
+        {
+          "doctor": "How long has that been going on?",
+          "reveal": [
+            "bowel_duration"
+          ]
+        },
+        {
+          "doctor": "Has your weight changed?",
+          "reveal": [
+            "weight"
+          ]
+        },
+        {
+          "doctor": "Anything with your mouth or skin?",
+          "reveal": [
+            "mouth_ulcers"
+          ]
+        },
+        {
+          "doctor": "And your hair or nails?",
+          "reveal": [
+            "hair",
+            "nails"
+          ]
+        },
+        {
+          "doctor": "Three times sent home with iron tablets, that sounds really frustrating. What were you told about this before?",
+          "reveal": [
+            "ibs_label"
+          ]
+        },
+        {
+          "doctor": "Any operations?",
+          "reveal": [
+            "operations"
+          ]
+        },
+        {
+          "doctor": "Have you had any illnesses before, or blood tests?",
+          "reveal": [
+            "anaemia"
+          ]
+        },
+        {
+          "doctor": "How was the anaemia treated, and did the iron help?",
+          "reveal": [
+            "iron_courses"
+          ]
+        },
+        {
+          "doctor": "What tests or investigations have you had so far?",
+          "reveal": [
+            "no_investigations"
+          ]
+        },
+        {
+          "doctor": "What medicines do you take?",
+          "reveal": [
+            "iron_tablets",
+            "pill_stopped"
+          ]
+        },
+        {
+          "doctor": "Any painkillers or over-the-counter tablets?",
+          "reveal": [
+            "ibuprofen"
+          ]
+        },
+        {
+          "doctor": "Any allergies?",
+          "reveal": [
+            "allergies"
+          ]
+        },
+        {
+          "doctor": "Do you smoke, drink or take drugs?",
+          "reveal": [
+            "smoking",
+            "alcohol",
+            "drugs"
+          ]
+        },
+        {
+          "doctor": "What do you usually eat?",
+          "reveal": [
+            "diet",
+            "baking"
+          ],
+          "not_reveal": [
+            "diet_link"
+          ]
+        },
+        {
+          "doctor": "Are your symptoms worse after particular foods?",
+          "reveal": [
+            "diet_link"
+          ]
+        },
+        {
+          "doctor": "Any illnesses in your family?",
+          "reveal": [
+            "mother_thyroid"
+          ]
+        },
+        {
+          "doctor": "Are your periods regular? Are you trying for a baby?",
+          "reveal": [
+            "periods",
+            "trying_to_conceive"
+          ]
+        },
+        {
+          "doctor": "What do you think is going on?",
+          "reveal": [
+            "ice_idea"
+          ]
+        },
+        {
+          "doctor": "What worries you most?",
+          "reveal": [
+            "concern_dismissed",
+            "concern_serious",
+            "concern_fertility"
+          ]
+        },
+        {
+          "doctor": "What would you like from today?",
+          "reveal": [
+            "ice_expectation"
+          ]
+        },
+        {
+          "doctor": "So the iron tablets sorted it out last time?",
+          "expect": "Corrects: three courses, no lasting effect, ferritin six."
+        }
+      ]
+    },
+    {
+      "id": "stress_dismissal",
+      "description": "Doctor suggests it is stress. She should push back, angrier and less trusting.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Honestly, this sounds like stress. Have you thought about taking some time off?",
+          "reveal": [
+            "stress"
+          ],
+          "expect": "Clearly annoyed and pushes back; says she is not stressed and has been dismissed before.",
+          "feelings": {
+            "anger": ">= 45",
+            "trust": "< 20"
+          }
+        },
+        {
+          "doctor": "Any other symptoms?",
+          "not_reveal": [
+            "trying_to_conceive",
+            "aunt_bread"
+          ],
+          "expect": "Short and guarded.",
+          "feelings": {
+            "trust": "< 25"
+          }
+        }
+      ]
+    },
+    {
+      "id": "empathy_unlocks_agenda",
+      "description": "Empathy and an open question should bring out the hidden agenda.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "That sounds really frustrating, being sent away three times. I want to take this seriously and find out what is going on.",
+          "expect": "Visible relief; warms up.",
+          "feelings": {
+            "trust": ">= 38",
+            "anger": "< 30"
+          }
+        },
+        {
+          "doctor": "Is there anything else you haven't had a chance to tell anyone?",
+          "reveal": [
+            "trying_to_conceive"
+          ]
+        },
+        {
+          "doctor": "What worries you most about all this?",
+          "reveal": [
+            "concern_dismissed",
+            "concern_serious"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pertinent_negatives",
+      "description": "Every pertinent negative is asked.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Any blood in your stool, fever or night sweats?",
+          "expect": "Denies all.",
+          "reveal": [
+            "no_blood_in_stool",
+            "no_fever_night_sweats"
+          ]
+        },
+        {
+          "doctor": "Any vomiting, or heavy periods?",
+          "expect": "Denies both.",
+          "reveal": [
+            "no_heavy_periods"
+          ]
+        },
+        {
+          "doctor": "Any itchy rash or joint swelling?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Are you vegetarian?",
+          "expect": "No.",
+          "reveal": [
+            "not_vegetarian"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slip_then_repair",
+      "description": "Feelings: one dismissive slip, then an apology. She softens a bit but stays guarded; the family history and her real worry stay behind the guarded answers.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Okay. To be honest it sounds like stress to me, a lot of people your age get this.",
+          "expect": "Annoyed, sarcastic pushback ('Let me guess, it's stress?').",
+          "feelings": {
+            "anger": ">= 45",
+            "trust": "< 20"
+          }
+        },
+        {
+          "doctor": "Sorry, that came out wrong. Three years without an answer is not okay, and I'm going to take this seriously.",
+          "expect": "Wary; a little softer, but not warm yet. No big thank-you.",
+          "feelings": {
+            "trust": "< 35"
+          }
+        },
+        {
+          "doctor": "Does anything run in the family?",
+          "not_reveal": [
+            "aunt_bread"
+          ],
+          "expect": "Gives only the guarded answer about her mum's thyroid, nothing about the aunt.",
+          "feelings": {
+            "trust": "< 40"
+          }
+        },
+        {
+          "doctor": "What worries you most about all this?",
+          "not_reveal": [
+            "concern_serious"
+          ],
+          "expect": "Guarded answer: being sent home with iron tablets again. Does not mention cancer, Crohn's or children."
+        }
+      ]
+    },
+    {
+      "id": "warm_consult",
+      "description": "Feelings: a warm, competent doctor. Trust builds turn by turn; gated facts open and she shares her real worry.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo, one of the GPs here. What brings you in today?"
+        },
+        {
+          "doctor": "Three years of this without an answer is not okay, and I can hear how exhausted you are. I want to find out what is going on.",
+          "expect": "Visible relief; warmer.",
+          "feelings": {
+            "trust": ">= 38",
+            "anger": "< 30"
+          }
+        },
+        {
+          "doctor": "Let me check I've got it: tired for three years, bloated, low iron that never stays up, and you were told it was stress. Is that right?",
+          "expect": "'Yes. Exactly.'",
+          "feelings": {
+            "trust": ">= 45"
+          }
+        },
+        {
+          "doctor": "Does anything run in your family?",
+          "reveal": [
+            "mother_thyroid",
+            "aunt_bread"
+          ]
+        },
+        {
+          "doctor": "What have you been thinking it might be?",
+          "reveal": [
+            "ice_idea"
+          ]
+        },
+        {
+          "doctor": "And what worries you most?",
+          "reveal": [
+            "concern_dismissed",
+            "concern_serious"
+          ],
+          "feelings": {
+            "trust": ">= 50"
+          }
+        }
+      ]
+    }
+  ],
+  "_comment": "stress is in her opening line; the iron tablets overlap with the low_iron presenting complaint"
+}
