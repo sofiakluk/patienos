@@ -47,6 +47,31 @@ export type SafeguardFlag = {
   question: string;
 };
 
+/** A test that can be ordered (the catalogue is the same for every case). */
+export type CatalogueTest = {
+  id: string;
+  name: string;
+  kind: "bedside" | "lab" | "ecg" | "imaging" | "procedure";
+  aliases: string[];
+};
+
+/** A test the doctor ordered, with its result. Only the doctor sees it; the patient never does. */
+export type OrderedTest = {
+  id: string;
+  name: string;
+  kind: CatalogueTest["kind"];
+  /** Doctor turns before the order (0 = before saying anything). */
+  turn: number;
+  result: string;
+  /** A test the case expects the student to order (shown green). */
+  key: boolean;
+  images: { url: string; caption: string | null; source: string }[];
+  ordered_at: string;
+};
+
+/** RTVI server message with the tests ordered so far, sent on (re)connect. */
+export type OrdersMessage = { type: "orders"; orders: OrderedTest[] };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -61,6 +86,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const listCases = () => request<CasePreview[]>("/api/cases");
 export const listPersonalities = () => request<Personality[]>("/api/personalities");
+export const listInvestigations = () => request<CatalogueTest[]>("/api/investigations");
 export const createConversation = (case_id: string, personality_id: string) =>
   request<Conversation>("/api/conversations", {
     method: "POST",

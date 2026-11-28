@@ -494,6 +494,50 @@
       "Pulmonary embolism",
       "Anaemia"
     ],
+    "investigations": [
+      {
+        "id": "obs",
+        "key": true
+      },
+      {
+        "id": "exam",
+        "key": true
+      },
+      {
+        "id": "bnp",
+        "key": true,
+        "result": "NT-proBNP 4,850 pg/mL: raised."
+      },
+      {
+        "id": "ue",
+        "key": true,
+        "result": "Creatinine 142 µmol/L (98 six months ago), eGFR 31 (was 48); potassium 5.1 mmol/L. Acute kidney injury, in keeping with ibuprofen taken with ramipril and furosemide."
+      },
+      {
+        "id": "cxr",
+        "key": true,
+        "result": "Cardiomegaly, bilateral pleural effusions and pulmonary congestion: pulmonary oedema. No consolidation.",
+        "images": [
+          {
+            "file": "margaret_heart_failure_hoh/cxr-PMC5804607_40981_2017_96_Fig1_HTML_undivided_1_1.webp",
+            "caption": "Chest radiograph indicated bilateral pleural effusion and pulmonary congestion.",
+            "source": "Bacillus cereus pneumonia in an immunocompetent patient: a case report. JA Clin Rep 2017. PMC5804607, CC BY. https://pubmed.ncbi.nlm.nih.gov/29457069/ (via MultiCaRe)"
+          }
+        ]
+      },
+      {
+        "id": "ecg",
+        "key": true,
+        "result": "Sinus rhythm with nonspecific ST-segment changes. No atrial fibrillation.",
+        "images": [
+          {
+            "file": "margaret_heart_failure_hoh/ecg-PMC11106496_fcvm-11-1345449-g003_undivided_1_1.webp",
+            "caption": "Normal sinus rhythm with nonspecific ST-segment changes.",
+            "source": "Case Report: Three cases of clinically suspected viral myocarditis with recovery of left ventricular dysfunction. Front Cardiovasc Med 2024. PMC11106496, CC BY. https://pubmed.ncbi.nlm.nih.gov/38774659/ (via MultiCaRe)"
+          }
+        ]
+      }
+    ],
     "learning_objectives": [
       "Adapt communication for hearing loss: face the patient, speak clearly and a bit louder (not shouting), slow down, check understanding, offer to use hearing aids",
       "Heart failure decompensation: ask about orthopnoea (pillows), paroxysmal nocturnal dyspnoea, ankle swelling, weight gain, exercise tolerance, urine output",

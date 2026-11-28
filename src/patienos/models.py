@@ -166,6 +166,32 @@ class FeelingsConfig(_Strict):
         return self
 
 
+class InvestigationImage(_Strict):
+    """An image shown with a test result, e.g. from the MultiCaRe dataset."""
+
+    file: str = Field(description="Path under data/media/, e.g. 'margaret_heart_failure_hoh/cxr.jpg'.")
+    caption: str | None = None
+    source: str = Field(description="Where it comes from and its licence, e.g. 'PMC1234567, CC BY 4.0'.")
+
+
+class Investigation(_Strict):
+    """This case's result for one orderable test (an id from data/investigations.json).
+
+    A test the case doesn't list comes back with the catalogue's normal result.
+    """
+
+    id: str
+    result: str | None = Field(
+        default=None,
+        description="None = the default: vitals / exam_findings for 'obs' / 'exam', else the "
+        "catalogue's normal result. Lets a case mark a test as key without restating it.",
+    )
+    key: bool = Field(
+        default=False, description="A test the student should order; the debrief flags it if missed."
+    )
+    images: list[InvestigationImage] = []
+
+
 class InstructorOnly(_Strict):
     """Ground truth for tutors, scoring and debriefs. Never sent to the patient LLM."""
 
@@ -173,8 +199,17 @@ class InstructorOnly(_Strict):
     differentials: list[str] = []
     vitals: dict[str, str] = {}
     exam_findings: list[str] = []
+    # Results of tests the doctor can order during the talk (see patienos.investigations).
+    investigations: list[Investigation] = []
     learning_objectives: list[str] = []
     sources: list[str] = []
+
+    @model_validator(mode="after")
+    def _unique_investigations(self) -> InstructorOnly:
+        ids = [i.id for i in self.investigations]
+        if dupes := {i for i in ids if ids.count(i) > 1}:
+            raise ValueError(f"duplicate investigation ids: {sorted(dupes)}")
+        return self
 
 
 class CaseVoice(_Strict):

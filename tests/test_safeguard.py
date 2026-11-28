@@ -180,8 +180,6 @@ async def test_processor_pushes_frame_before_classification_completes():
         pushed_frames.append((asyncio.get_event_loop().time(), frame))
 
     # Mock create_task to track when classification starts
-    original_create_task = processor.create_task
-
     def mock_create_task(coro, *args, **kwargs):
         classify_started.append(asyncio.get_event_loop().time())
         return asyncio.create_task(coro)
@@ -194,7 +192,6 @@ async def test_processor_pushes_frame_before_classification_completes():
 
     start_time = asyncio.get_event_loop().time()
     await processor.process_frame(frame, FrameDirection.DOWNSTREAM)
-    immediate_push_time = asyncio.get_event_loop().time()
 
     # Frame should be pushed immediately (before classification delay)
     assert len(pushed_frames) == 1

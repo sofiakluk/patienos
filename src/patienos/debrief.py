@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from patienos.config import Settings
 from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, SLOW_WPM, DeliveryTurn
 from patienos.feelings import FeelingState
+from patienos.investigations import OrderedTest, key_tests, load_catalogue
 from patienos.models import HiddenFact, Importance, PatientCase
 
 # --------------------------------------------------------------------------- #
@@ -356,6 +357,21 @@ def overall_score(segs: list[RingSegment]) -> float | None:
     return sum(got) / len(got) if got else None
 
 
+class KeyTest(BaseModel):
+    """A test the case expects the student to order, and whether they did."""
+
+    id: str
+    name: str
+    turn: int | None  # doctor turns before the order; None = never ordered
+
+
+def key_test_results(case: PatientCase, orders: list[OrderedTest], catalogue) -> list[KeyTest]:
+    first = {}
+    for o in orders:
+        first.setdefault(o.id, o.turn)
+    return [KeyTest(id=i, name=n, turn=first.get(i)) for i, n in key_tests(case, catalogue)]
+
+
 class DebriefReport(BaseModel):
     session_id: str
     case_id: str
@@ -371,6 +387,8 @@ class DebriefReport(BaseModel):
     feelings: list[FeelingPoint] = []  # empty when the case has no feelings block
     delivery: list[DeliveryTurn] = []  # voice only: how the doctor spoke, per doctor turn
     ring: list[RingSegment] = []
+    orders: list[OrderedTest] = []  # tests ordered during the talk, in order
+    key_tests: list[KeyTest] = []  # the case's key tests, ordered or not
 
 
 def _norm(s: str) -> str:
@@ -476,6 +494,7 @@ async def run_debrief(
     personality_id: str,
     feelings: FeelingState | None = None,
     delivery: list[DeliveryTurn] | None = None,
+    orders: list[OrderedTest] | None = None,
     trace_parent: Context | None = None,
 ) -> DebriefReport | None:
     """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said.
@@ -510,6 +529,10 @@ async def run_debrief(
         report.feelings = feeling_points(feelings, turns)
         report.delivery = delivery or []
         report.ring = ring_scores(report.overall, report.feelings, report.delivery)
+        report.orders = list(orders or [])
+        report.key_tests = key_test_results(
+            case, report.orders, load_catalogue(settings.investigations_file)
+        )
         span.set_attribute(
             "langfuse.observation.output",
             json.dumps(
@@ -626,4 +649,9 @@ def sample_report(settings: Settings) -> DebriefReport:
         for i, (wpm, db, cut, tone) in enumerate(voice)
     ]
     report.ring = ring_scores(report.overall, report.feelings, report.delivery)
+    from patienos.investigations import order  # tests he ordered, for the Tests section
+
+    catalogue = load_catalogue(settings.investigations_file)
+    report.orders = [order(case, catalogue, q, turn=t) for q, t in [("obs", 1), ("lft", 2)]]
+    report.key_tests = key_test_results(case, report.orders, catalogue)
     return report

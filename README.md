@@ -143,6 +143,42 @@ Why this approach for the MVP:
 Trade-off: the model *could* still volunteer a hidden fact, because it can see it.
 The alternatives below shrink that risk at a latency cost.
 
+## Ordering tests
+
+During the consultation the doctor can order tests from the **Tests** panel (under
+the fact map): vital signs, the examination, common bloods, ECG, chest X-ray, CT and MRCP (17 tests, an MVP set).
+The list (`data/investigations.json`) is the same for every case. Results show only
+on the doctor's screen; the patient just hears that a test was ordered.
+
+A case gives its results in `instructor_only.investigations`:
+
+```json
+{ "id": "cxr", "key": true, "result": "Cardiomegaly ... pulmonary oedema.",
+  "images": [{ "file": "margaret_heart_failure_hoh/cxr-....webp", "caption": "...", "source": "PMC..., CC BY" }] }
+```
+
+A test the case doesn't list comes back normal, so list every abnormal result. `key`
+marks tests the student should order; the debrief lists every order with its turn and
+the key tests that were missed. Images live in `data/media/` and are served at `/media`.
+
+**Images from MultiCaRe.** `scripts/multicare_match.py` finds images in the
+[MultiCaRe dataset](https://github.com/mauro-nievoff/MultiCaRe_Dataset) (de-identified
+PubMed Central case reports) from patients of the same sex and similar age whose
+report matches the diagnosis, then copies a chosen one into the case with its
+citation and licence:
+
+```bash
+uv run --with pandas --with pyarrow --with remotezip python scripts/multicare_match.py \
+    search margaret_heart_failure_hoh cxr --terms "heart failure" "pleural effusion"
+uv run --with pandas --with pyarrow --with remotezip python scripts/multicare_match.py \
+    attach margaret_heart_failure_hoh cxr <file from the search>
+```
+
+The tables (~300 MB) download once into `var/multicare/` (git-ignored); single images
+are read out of the archives without downloading them. Only CC BY articles are
+offered unless `--allow-nc`. The image comes from a different patient, so check that
+its caption fits the case's result.
+
 ## Post-call debrief
 
 When a call ends (the voice client hangs up, or `/quit` in `patienos-chat`),

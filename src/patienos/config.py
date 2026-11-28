@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # --- Content ---
     cases_dir: Path = PROJECT_ROOT / "data" / "cases"
     personalities_dir: Path = PROJECT_ROOT / "data" / "personalities"
+    # Tests a doctor can order (patienos.investigations) and their images, served at /media.
+    investigations_file: Path = PROJECT_ROOT / "data" / "investigations.json"
+    media_dir: Path = PROJECT_ROOT / "data" / "media"
     default_case: str = "sarah_celiac_unclear"
     default_personality: str = "chatty"
     conversations_db: Path = PROJECT_ROOT / "var" / "conversations.db"  # SQLite, created on use

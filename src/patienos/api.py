@@ -2,6 +2,7 @@
 
     GET  /api/cases                         pick a case
     GET  /api/personalities                 pick a personality
+    GET  /api/investigations                tests that can be ordered (same for every case)
     POST /api/conversations                 new conversation  {case_id?, personality_id?, user_id?}
     GET  /api/conversations?user_id=...     previous conversations, newest first
     GET  /api/conversations/{id}            one conversation with its transcript
@@ -23,6 +24,7 @@ from pydantic import BaseModel
 
 from patienos.config import Settings, get_settings
 from patienos.facts import case_facts
+from patienos.investigations import load_catalogue
 from patienos.models import load_case, load_personality
 from patienos.session import start_conversation
 from patienos.store import ConversationStore
@@ -76,6 +78,16 @@ def list_personalities(settings: SettingsDep) -> list[dict]:
         p = load_personality(path)
         out.append({"personality_id": path.stem, "name": p.name, "description": p.description})
     return out
+
+
+@router.get("/investigations")
+def list_investigations(settings: SettingsDep) -> list[dict]:
+    """The order catalogue: names to search, never a case's results. Ordering
+    itself goes over the live connection (RTVI client request `order_test`)."""
+    return [
+        {"id": t.id, "name": t.name, "kind": t.kind, "aliases": t.aliases}
+        for t in load_catalogue(settings.investigations_file)
+    ]
 
 
 @router.post("/conversations", status_code=201)

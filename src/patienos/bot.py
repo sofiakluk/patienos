@@ -21,6 +21,7 @@ from loguru import logger
 from opentelemetry import trace
 from opentelemetry.trace import SpanContext
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import LLMMessagesAppendFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -48,6 +49,7 @@ from patienos.debrief import run_debrief
 from patienos.delivery import DeliveryReader, voice_reader
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.feelings_processor import FeelingsProcessor
+from patienos.investigations import OrderedTest, load_catalogue, order, patient_note
 from patienos.llm import create_llm_service
 from patienos.safeguard import SafeguardProcessor, create_safeguard
 from patienos.session import PatientSession, session_from_body
@@ -171,6 +173,45 @@ def track_facts(
     return tasks
 
 
+def take_orders(worker: PipelineWorker, context: LLMContext, session, store, settings) -> list:
+    """Tests the doctor orders from the screen ("order_test" client requests).
+
+    Each order is answered with its result (only the doctor sees it), saved with
+    the conversation and returned in the list for the debrief. The patient only
+    hears that a test was ordered: a system note in the context, without a reply.
+    """
+    catalogue = load_catalogue(settings.investigations_file)
+    orders = [OrderedTest.model_validate(o) for o in session.orders]
+
+    @worker.rtvi.event_handler("on_client_message")
+    async def on_client_message(rtvi, msg):
+        if msg.type != "order_test":
+            return
+        query = str((msg.data or {}).get("test", ""))
+        messages = context.get_messages()
+        turn = sum(1 for m in transcript(messages) if m["role"] == "user")
+        result = order(session.case, catalogue, query, turn)
+        if result is None:
+            await rtvi.send_error_response(msg, f"{query!r} is not available in this case.")
+            return
+        orders.append(result)
+        store.save_orders(session.conversation_id, [o.model_dump() for o in orders])
+        logger.info(f"Test ordered at turn {turn}: {result.id}")
+        # Not before the first message: a leading system message would be taken as
+        # the system prompt (see the Anthropic adapter). The patient hasn't met the
+        # doctor yet then, so there is nothing to react to anyway.
+        if messages:
+            await worker.queue_frame(
+                LLMMessagesAppendFrame(
+                    messages=[{"role": "system", "content": patient_note(result.name)}],
+                    run_llm=False,
+                )
+            )
+        await rtvi.send_server_response(msg, result.for_doctor())
+
+    return orders
+
+
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
     settings = get_settings()
     session = session_from_body(settings, runner_args.body)
@@ -270,6 +311,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             mind.turn_context = turn_context
         if safeguard_processor:
             safeguard_processor.turn_context = turn_context
+    orders = take_orders(worker, context, session, store, settings)
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
@@ -287,6 +329,10 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             conversation_trace["ctx"] = ctx.get_conversation_context()
         if tracker:  # the fact map so far, also after a resume
             await rtvi.send_server_message(tracker.message())
+        if orders:  # results of tests ordered before a resume
+            await rtvi.send_server_message(
+                {"type": "orders", "orders": [o.for_doctor() for o in orders]}
+            )
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
@@ -309,6 +355,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 personality_id=session.personality.personality_id,
                 feelings=mind.state if mind else None,
                 delivery=delivery.meter.close(),
+                orders=orders,
                 trace_parent=conversation_trace.get("ctx"),
             )
             if report:

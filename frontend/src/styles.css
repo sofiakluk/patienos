@@ -16,6 +16,10 @@
   --red: #b42318;
   --red-ink: #8f1d14;
   --red-tint: #fdecea;
+  --green: #13803f;
+  --green-ink: #0d5c2d;
+  --green-tint: #e4f4ea;
+  --green-soft: #9fd3b2;
   --amber: #b54708;
   --amber-ink: #7a2e0e;
   --amber-tint: #fef4e6;
@@ -182,10 +186,64 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   padding: 20px var(--gutter) 28px;
 }
 
+/* Left column: fact map, then the tests panel. */
+.session-side {
+  flex: 1 1 340px; min-width: 0; align-self: flex-start;
+  display: flex; flex-direction: column; gap: 20px;
+}
 .factmap {
-  flex: 1 1 340px; min-width: 0; padding: 20px; align-self: flex-start;
+  min-width: 0; padding: 20px;
   display: flex; flex-direction: column; gap: 16px;
 }
+
+.tests-panel { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.order-form { display: flex; gap: 8px; align-items: center; }
+.order-field { flex-grow: 1; min-width: 0; }
+.order-field input {
+  width: 100%; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  border: 1.5px solid var(--line); background: var(--bg);
+}
+.order-field input:focus { outline: none; border-color: var(--blue); background: var(--surface); }
+.tests-panel .alert { padding: 8px 12px; }
+/* Scrolls inside the panel, so ordering more tests never makes the page longer. */
+.results {
+  list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 8px;
+  max-height: min(420px, 50vh); overflow-y: auto; overscroll-behavior: contain;
+}
+.results:focus-visible { outline-offset: 4px; }
+.result {
+  padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--line);
+  display: flex; flex-direction: column; gap: 4px; animation: fact-in 0.35s ease;
+}
+.result-head { display: flex; align-items: baseline; gap: 8px; }
+.result-name { font-weight: 600; font-size: 14px; flex-grow: 1; }
+/* Same colours as the debrief: key tests green, other tests grey. */
+.result.is-key { background: var(--green-tint); border-color: var(--green-soft); }
+.result.is-key .result-name { color: var(--green-ink); }
+.result.is-other { background: var(--bg); }
+.badge-key { background: var(--green); color: #fff; }
+.result-text { margin: 0; font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+.result-img { margin: 4px 0 0; font-size: 12px; color: var(--ink-2); }
+.result-img img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.source-ref { color: var(--muted); text-decoration: none; font-variant-numeric: tabular-nums; }
+.source-ref:hover { color: var(--blue-ink); text-decoration: underline; }
+
+/* Where the test images come from, at the bottom of the page. */
+.image-sources {
+  padding: 0 var(--gutter) 28px; font-size: 12px; line-height: 1.5; color: var(--muted);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.image-sources ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.image-sources p { margin: 0; }
+.image-sources a { color: inherit; overflow-wrap: anywhere; }
+.image-sources li:target { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .result { animation: none; } }
+/* Scrolls inside the card, so a long fact list never pushes the tests panel off the page. */
+.factmap-body {
+  display: flex; flex-direction: column; gap: 16px; padding-right: 4px;
+  max-height: min(360px, 40vh); overflow-y: auto; overscroll-behavior: contain;
+}
+.factmap-body:focus-visible { outline-offset: 4px; }
 .factmap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 14px; }
 .fact-group { display: flex; flex-direction: column; gap: 6px; }
 .fact-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

@@ -100,10 +100,6 @@ POSITIVE = {
 NO_HABITUATION = {"relevant_question"}  # a thorough history keeps building trust
 ADDRESSES_FEAR = {"empathy", "asks_ice", "reassurance", "hope_given"}
 
-LABELS = {
-    "trust": ("LOW", "MEDIUM", "HIGH"),
-    "energy": ("EXHAUSTED", "TIRED", "OK"),
-}
 DEFAULT_BANDS: dict[str, list[Band]] = {
     "trust": [
         Band(at=0, label="LOW", text="guarded and literal; short answers, nothing volunteered"),
