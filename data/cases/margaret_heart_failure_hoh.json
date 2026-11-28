@@ -27,7 +27,8 @@
       {
         "id": "dyspnoea",
         "description": "exertional breathlessness worsening over 2 weeks",
-        "say_as": "I get puffed. Walking, the stairs to the garden. Worse than before."
+        "say_as": "I get puffed. Walking, the stairs to the garden. Worse than before. I used to walk to the post box at the corner and back, no trouble. Now I have to stop halfway. Twice.",
+        "details": "normally walks to the post box and gardens; now breathless after ~20 m. Worse over the last two weeks."
       }
     ]
   },
@@ -120,14 +121,6 @@
       "fact": "likes salty food: tinned soups, ready meals, bacon; small appetite",
       "reveal_when": "asked about diet or salt",
       "say_as": "Soup from a tin mostly. Bit of bacon. I don't cook much just for me.",
-      "importance": "relevant"
-    },
-    {
-      "id": "exercise",
-      "category": "social",
-      "fact": "normally walks to the post box and gardens; now breathless after ~20 m",
-      "reveal_when": "asked about walking, activity, or how far she can go",
-      "say_as": "I used to walk to the post box at the corner and back, no trouble. Now I have to stop halfway. Twice.",
       "importance": "relevant"
     },
     {
@@ -242,7 +235,8 @@
       "fact": "Being sent to hospital and then into a care home like her sister; who will feed Biscuit",
       "reveal_when": "The doctor asks what worries you or how you feel about all this.",
       "sensitivity": "sensitive",
-      "importance": "relevant"
+      "importance": "relevant",
+      "guarded_answer": "Oh, I just don't want any fuss, dear. I want to stay in my own home, that's all."
     },
     {
       "id": "ice_expectation",
@@ -317,6 +311,22 @@
       "Miura et al., NSAID-related heart failure in older patients, real-world cohort 2025 (https://pmc.ncbi.nlm.nih.gov/articles/PMC12935795/): 8% of HF hospitalisations in patients >=65 were NSAID-related; NSAIDs often taken for musculoskeletal pain and prescribed/bought outside cardiology",
       "Van den Ouweland et al., Congestive heart failure due to NSAIDs in the elderly, Age Ageing 1988 (https://pubmed.ncbi.nlm.nih.gov/3364313/): NSAID-induced CHF is a recognised adverse reaction in elderly patients, partly by reducing diuretic effectiveness",
       "Tran & Banerjee, Iatrogenic Decompensated Heart Failure, Curr Heart Fail Rep 2020 (https://pmc.ncbi.nlm.nih.gov/articles/PMC7066273/): NSAIDs trigger sodium and water retention via COX inhibition; increased risk of acute HF"
+    ],
+    "vitals": {
+      "heart_rate": "96/min, regular",
+      "blood_pressure": "148/86 mmHg",
+      "respiratory_rate": "22/min",
+      "oxygen_saturation": "93% on room air",
+      "temperature": "36.7 C",
+      "weight": "+3 kg since last weighed"
+    },
+    "exam_findings": [
+      "Mildly breathless talking in full sentences",
+      "Raised jugular venous pressure",
+      "Fine bibasal crackles",
+      "Pitting oedema to mid-shin both legs",
+      "No calf tenderness",
+      "Right knee crepitus, no effusion"
     ]
   }
 }

@@ -202,3 +202,14 @@ def test_no_case_leaks_instructor_text_or_briefing(path):
     io = case.instructor_only
     for text in [io.diagnosis, *io.learning_objectives, *io.sources, case.student_briefing or "\0"]:
         assert text not in prompt, text[:60]
+
+
+@pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
+def test_eval_sets_load_and_cover_every_hidden_fact(path):
+    from patienos.evaluate import load_scenarios
+
+    case = load_case(path)
+    scenarios = load_scenarios(case)  # raises on unknown fact ids
+    asked = {fid for s in scenarios for t in s.turns for fid in t.get("reveal", [])}
+    missing = {f.id for f in case.hidden_facts} - asked
+    assert not missing, f"no eval turn reveals {sorted(missing)}"

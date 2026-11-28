@@ -28,6 +28,11 @@
         "id": "jaundice",
         "description": "yellow sclera noticed ~2 months ago by wife, now skin yellow",
         "say_as": "Ingrid noticed my eyes went a bit yellow. Two months ago or so. Now I look like a banana."
+      },
+      {
+        "id": "fatigue",
+        "description": "progressive fatigue for 2 months",
+        "say_as": "Tired. Properly tired. I nap after lunch now. Never did that."
       }
     ]
   },
@@ -36,7 +41,7 @@
       "id": "pain",
       "category": "symptom",
       "fact": "no abdominal pain; occasional dull ache in upper back for 3 weeks",
-      "reveal_when": "asked about pain",
+      "reveal_when": "asked specifically about pain, aches or the back",
       "say_as": "No pain, which is good, isn't it? Well, a bit of an ache in my back sometimes. Gardening, probably.",
       "importance": "critical"
     },
@@ -53,7 +58,7 @@
       "id": "itch",
       "category": "symptom",
       "fact": "generalised itching for 3 weeks",
-      "reveal_when": "asked about skin or itching",
+      "reveal_when": "asked specifically about skin, itching or scratching",
       "say_as": "I itch all over. Like ants under the skin.",
       "importance": "relevant"
     },
@@ -64,14 +69,6 @@
       "reveal_when": "asked about weight",
       "say_as": "I've had to make a new hole in my belt. Seven kilos, maybe. Ingrid's thrilled. Well, she was.",
       "importance": "critical"
-    },
-    {
-      "id": "fatigue",
-      "category": "symptom",
-      "fact": "progressive fatigue for 2 months",
-      "reveal_when": "asked about energy or how he has been",
-      "say_as": "Tired. Properly tired. I nap after lunch now. Never did that.",
-      "importance": "relevant"
     },
     {
       "id": "smoking",
@@ -193,7 +190,8 @@
       "fact": "Underneath the jokes: cancer, like his mother. Missing the Toronto trip.",
       "reveal_when": "The doctor asks what worries you or how you feel about all this.",
       "sensitivity": "sensitive",
-      "importance": "relevant"
+      "importance": "relevant",
+      "guarded_answer": "Honestly? I'd just like to be on that plane in six weeks."
     },
     {
       "id": "ice_expectation",
@@ -274,6 +272,20 @@
       "Dombrowski et al., Educational Case: Pancreatic Adenocarcinoma, Acad Pathol 2020 (https://pmc.ncbi.nlm.nih.gov/articles/PMC7488603/): 67-year-old man, yellow eyes for 2 months, fatigue, reduced appetite, dark urine, pale stools, ~7 kg weight loss, regular beer drinking, painless jaundice, CT hypoattenuating pancreatic head lesion",
       "Aloraini et al., Multifocal Primary Pancreatic Adenocarcinoma, Cureus 2023 (https://pmc.ncbi.nlm.nih.gov/articles/PMC10714074/): painless jaundice for weeks, foul-smelling stool, weight loss, diabetes + hypertension background, CA 19-9 and CEA elevated, resectable head mass",
       "Johnson et al., Cholangio-Conundrum: Painless Jaundice case series, Case Rep Pancreat Cancer 2015 (https://pmc.ncbi.nlm.nih.gov/articles/PMC6319673/): 70-year-old smoker with diabetes, weight loss, fatigue, painless jaundice, pancreatic head mass; pathway via ERCP/EUS"
+    ],
+    "vitals": {
+      "heart_rate": "78/min, regular",
+      "blood_pressure": "138/82 mmHg",
+      "respiratory_rate": "14/min",
+      "oxygen_saturation": "98% on room air",
+      "temperature": "36.9 C"
+    },
+    "exam_findings": [
+      "Jaundiced skin and sclerae",
+      "Scratch marks on arms and back",
+      "Palpable, non-tender gallbladder (Courvoisier sign)",
+      "No hepatomegaly, no ascites",
+      "No lymphadenopathy"
     ]
   }
 }

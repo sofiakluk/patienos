@@ -27,7 +27,13 @@
       {
         "id": "fatigue",
         "description": "profound fatigue for ~2 years",
-        "say_as": "I'm exhausted all the time. Not tired. Exhausted."
+        "say_as": "I'm exhausted all the time. Not tired. Exhausted. I used to climb three times a week. Now I'm wiped after a day at my desk.",
+        "details": "stopped bouldering 1 year ago due to fatigue. sleeps 8-9 h, still exhausted; work stress moderate, not more than usual."
+      },
+      {
+        "id": "low_iron",
+        "description": "iron-deficiency anaemia since 2023, three courses of oral iron with no lasting effect",
+        "say_as": "My iron's been low for three years. I've taken the tablets three times. Ferritin was six last time. Six."
       }
     ]
   },
@@ -115,30 +121,6 @@
       "importance": "relevant"
     },
     {
-      "id": "exercise",
-      "category": "social",
-      "fact": "stopped bouldering 1 year ago due to fatigue",
-      "reveal_when": "asked about exercise or energy",
-      "say_as": "I used to climb three times a week. Now I'm wiped after a day at my desk.",
-      "importance": "relevant"
-    },
-    {
-      "id": "sleep_stress",
-      "category": "social",
-      "fact": "sleeps 8-9 h, still exhausted; work stress moderate, not more than usual",
-      "reveal_when": "asked about sleep or stress",
-      "say_as": "I sleep nine hours and wake up tired. And before you say it: no, I'm not more stressed than anyone else.",
-      "importance": "relevant"
-    },
-    {
-      "id": "condition_1",
-      "category": "history",
-      "fact": "iron-deficiency anaemia since 2023, three courses of oral iron with no lasting effect",
-      "reveal_when": "asked about previous illnesses or blood tests",
-      "say_as": "My iron's been low for three years. I've taken the tablets three times. Ferritin was six last time. Six.",
-      "importance": "relevant"
-    },
-    {
       "id": "condition_2",
       "category": "history",
       "fact": "labelled IBS in 2023 by a previous doctor, no investigations beyond basic bloods",
@@ -210,7 +192,8 @@
       "fact": "Being dismissed again; that something serious (cancer, Crohn's) is being missed; that she can't have children",
       "reveal_when": "The doctor asks what worries you or how you feel about all this.",
       "sensitivity": "sensitive",
-      "importance": "relevant"
+      "importance": "relevant",
+      "guarded_answer": "That I'll get sent home with iron tablets again. Again."
     },
     {
       "id": "ice_expectation",
@@ -219,6 +202,15 @@
       "reveal_when": "The doctor asks what you hope for or expect from today.",
       "sensitivity": "normal",
       "importance": "relevant"
+    },
+    {
+      "id": "stress",
+      "category": "social",
+      "fact": "Work stress is moderate, no more than usual.",
+      "reveal_when": "asked about stress, mood or work",
+      "say_as": "No, I'm not more stressed than anyone else. Work is fine.",
+      "sensitivity": "normal",
+      "importance": "background"
     }
   ],
   "pertinent_negatives": [
@@ -284,6 +276,21 @@
       "Dina et al., Long-standing iron-deficiency anemia in an atypical celiac disease, J Med Life 2016 (https://pmc.ncbi.nlm.nih.gov/articles/PMC4813628/): young woman with 7 years of microcytic anaemia not responding to oral iron, symptoms labelled IBS, intermittent diarrhoea, bloating, weight loss, fatigue, low BMI",
       "Meseeha et al., Celiac disease unmasked by acute severe iron deficiency anemia, J Community Hosp Intern Med Perspect 2016 (https://pmc.ncbi.nlm.nih.gov/articles/PMC4942507/): 13 years of IBS-D diagnosis before coeliac was found; IBS is the commonest misdiagnosis; tTG antibody testing; NSAID use for abdominal pain",
       "Akroush et al., Infertility reversal in a woman with atypical undiagnosed coeliac disease, 2024 (https://pmc.ncbi.nlm.nih.gov/articles/PMC11046633/): post-prandial bloating for years, iron deficiency non-responsive to oral iron, infertility as presenting concern"
+    ],
+    "vitals": {
+      "heart_rate": "88/min, regular",
+      "blood_pressure": "108/68 mmHg",
+      "respiratory_rate": "14/min",
+      "oxygen_saturation": "99% on room air",
+      "temperature": "36.6 C",
+      "bmi": "19"
+    },
+    "exam_findings": [
+      "Pale conjunctivae",
+      "Angular cheilitis and one small mouth ulcer",
+      "Brittle, spoon-shaped nails",
+      "Mildly distended, soft, non-tender abdomen",
+      "No rash, no lymphadenopathy"
     ]
   }
 }
