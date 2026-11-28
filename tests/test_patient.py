@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import replace
 
 import pytest
 from pydantic import ValidationError
@@ -204,3 +205,28 @@ def test_no_case_leaks_instructor_text_or_briefing(path):
     io = case.instructor_only
     for text in [io.diagnosis, *io.learning_objectives, *io.sources, case.student_briefing or "\0"]:
         assert text not in prompt, text[:60]
+
+
+@pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
+def test_voice_matches_patient_sex(path):
+    from patienos.bot import create_services
+
+    settings = SETTINGS.model_copy(update={"anthropic_api_key": "t", "deepgram_api_key": "t", "cartesia_api_key": "t"})
+    session = build_session(settings, path.stem)
+    *_, tts = create_services(settings, session)
+    expected = (
+        settings.cartesia_female_voice_id
+        if session.case.patient.sex == "female"
+        else settings.cartesia_voice_id
+    )
+    assert tts._settings.voice == (session.case.voice.cartesia_voice_id or expected)
+
+
+def test_case_voice_overrides_sex_default():
+    from patienos.bot import create_services
+
+    settings = SETTINGS.model_copy(update={"anthropic_api_key": "t", "deepgram_api_key": "t", "cartesia_api_key": "t"})
+    session = build_session(settings, "margaret_heart_failure_hoh")
+    case = session.case.model_copy(update={"voice": session.case.voice.model_copy(update={"cartesia_voice_id": "own"})})
+    *_, tts = create_services(settings, replace(session, case=case))
+    assert tts._settings.voice == "own"

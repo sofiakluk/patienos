@@ -37,7 +37,8 @@ class Settings(BaseSettings):
     deepgram_api_key: str | None = None
     deepgram_model: str = "nova-3"
     cartesia_api_key: str | None = None
-    cartesia_voice_id: str = "86e30c1d-714b-4074-a1f2-1cb6b552fb49"
+    cartesia_voice_id: str = "86e30c1d-714b-4074-a1f2-1cb6b552fb49"  # male and "other" patients (Carson)
+    cartesia_female_voice_id: str = "db408a93-859c-4a0a-b6a2-220c074cc90d"  # female patients (Hana)
 
     # --- Content ---
     cases_dir: Path = PROJECT_ROOT / "data" / "cases"

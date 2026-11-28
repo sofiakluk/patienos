@@ -67,8 +67,13 @@ def create_services(
 
     pv = session.personality.voice
     tts_kwargs: dict = {
-        # The case can pick a voice that fits the patient's age and sex.
-        "voice": session.case.voice.cartesia_voice_id or settings.cartesia_voice_id,
+        # A voice set in the case wins; otherwise one that matches the patient's sex.
+        "voice": session.case.voice.cartesia_voice_id
+        or (
+            settings.cartesia_female_voice_id
+            if session.case.patient.sex == "female"
+            else settings.cartesia_voice_id
+        ),
     }
     if pv.speed is not None or pv.emotion is not None:
         tts_kwargs["generation_config"] = GenerationConfig(speed=pv.speed, emotion=pv.emotion)
