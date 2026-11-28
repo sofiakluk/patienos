@@ -14,6 +14,8 @@ Run with:  uv run patienos  (then open http://localhost:7860/client)
 
 from __future__ import annotations
 
+import asyncio
+
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
@@ -38,6 +40,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from patienos.config import Settings, get_settings
+from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
@@ -89,6 +92,39 @@ def persist_transcript(assistant_aggregator, context: LLMContext, store, session
         save()
 
     return save
+
+
+def track_facts(assistant_aggregator, context: LLMContext, tracker: FactTracker, send, save):
+    """After every patient reply, find the facts it revealed and send the fact map.
+
+    Runs in the background so the next turn never waits for the judge. One check
+    at a time, so the unlocked list stays in order. `send` posts an RTVI server
+    message, `save` stores the unlocked ids.
+    """
+    lock = asyncio.Lock()
+    tasks: set[asyncio.Task] = set()
+
+    async def check(doctor: str, patient: str):
+        async with lock:
+            try:
+                new = await tracker.update(doctor, patient)
+            except Exception:  # noqa: BLE001 - a failed check must not end the call
+                logger.exception("Fact check failed")
+                return
+            if new:
+                logger.info(f"Facts revealed: {new}")
+                save(tracker.unlocked)
+                await send(tracker.message(new))
+
+    @assistant_aggregator.event_handler("on_assistant_turn_stopped")
+    async def on_reply(aggregator, message):
+        doctor, patient = last_exchange(transcript(context.get_messages()))
+        if patient:
+            task = asyncio.create_task(check(doctor, patient))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+    return tasks
 
 
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
@@ -144,9 +180,18 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             user_id=session.user_id,
         ),
     )
-    save = persist_transcript(
-        assistant_aggregator, context, ConversationStore(settings.conversations_db), session
-    )
+    store = ConversationStore(settings.conversations_db)
+    save = persist_transcript(assistant_aggregator, context, store, session)
+    tracker = None
+    if settings.facts_tracking:
+        tracker = FactTracker(session.case, create_fact_llm(settings), session.unlocked_facts)
+        track_facts(
+            assistant_aggregator,
+            context,
+            tracker,
+            send=worker.rtvi.send_server_message,
+            save=lambda ids: store.save_facts(session.conversation_id, ids),
+        )
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
@@ -155,6 +200,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi):
         logger.info("Client ready - waiting for the doctor to start the consultation")
+        if tracker:  # the fact map so far, also after a resume
+            await rtvi.send_server_message(tracker.message())
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):

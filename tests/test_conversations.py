@@ -20,6 +20,7 @@ from patienos.api import router
 from patienos.bot import persist_transcript
 from patienos.config import Settings, get_settings
 from patienos.llm import create_llm_service
+from patienos.models import load_case
 from patienos.session import session_from_body, start_conversation
 from patienos.store import ConversationStore, transcript
 
@@ -39,16 +40,22 @@ def api(settings):
 
 def test_listings_show_no_instructor_or_hidden_data(api):
     cases = api.get("/api/cases").json()
-    assert cases == [
-        {
-            "case_id": "acs_chest_pain_template",
-            "title": cases[0]["title"],
-            "language": "en",
-        }
-    ]
+    assert [c["case_id"] for c in cases] == ["acs_chest_pain_template"]
+    preview = cases[0]
+    assert set(preview) == {
+        "case_id", "title", "language", "patient", "chief_complaint",
+        "opening_statement", "setting", "fact_count",
+    }  # fmt: skip
+    case = load_case(get_settings().cases_dir / "acs_chest_pain_template.json")
+    assert preview["patient"]["name"] == case.patient.name
+    assert preview["fact_count"] == len(case.presenting_complaint.known_symptoms) + len(
+        case.hidden_facts
+    )
     text = json.dumps(cases).lower()
     for secret in ("acute coronary", "nstemi", "sildenafil", "instructor"):
         assert secret not in text
+    for fact in case.hidden_facts:  # hidden facts appear only once the patient says them
+        assert fact.fact.lower() not in text
     assert [p["personality_id"] for p in api.get("/api/personalities").json()] == [
         "chatty",
         "shy",

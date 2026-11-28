@@ -1,0 +1,11 @@
+{#- One judge call per patient reply (patienos.facts.FactTracker.update). -#}
+<facts>
+{% for f in facts %}
+<fact id="{{ f.id }}">{{ f.text }}</fact>
+{% endfor %}
+</facts>
+
+<doctor>{{ doctor }}</doctor>
+<patient>{{ patient }}</patient>
+
+Which of these facts did the patient's reply reveal? JSON array of ids only.

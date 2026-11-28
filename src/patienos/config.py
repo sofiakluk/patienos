@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # set LLM_BASE_URL to the real provider (or empty for api.openai.com) later.
     llm_base_url: str | None = "https://api.anthropic.com/v1/"
     llm_api_key: str | None = None
+    # Fact map: a second LLM call after each reply names the facts the patient revealed.
+    facts_tracking: bool = True
+    facts_model: str | None = None  # empty = LLM_MODEL; a small model (e.g. claude-haiku-5-5) is enough
 
     # --- Speech ---
     deepgram_api_key: str | None = None

@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     personality_id TEXT NOT NULL,
     prompt_id      TEXT NOT NULL,
     messages       TEXT NOT NULL DEFAULT '[]',
+    facts          TEXT NOT NULL DEFAULT '[]',
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 )
@@ -63,6 +64,10 @@ class ConversationStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute(_SCHEMA)
+            # Databases created before the fact map have no `facts` column yet.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(conversations)")}
+            if "facts" not in columns:
+                db.execute("ALTER TABLE conversations ADD COLUMN facts TEXT NOT NULL DEFAULT '[]'")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)
@@ -85,12 +90,14 @@ class ConversationStore:
     def get(self, conversation_id: str) -> dict | None:
         with self._connect() as db:
             row = db.execute(
-                f"SELECT {_SUMMARY}, messages FROM conversations WHERE id = ?", (conversation_id,)
+                f"SELECT {_SUMMARY}, messages, facts FROM conversations WHERE id = ?",
+                (conversation_id,),
             ).fetchone()
         if row is None:
             return None
         conversation = dict(row)
         conversation["messages"] = json.loads(conversation["messages"])
+        conversation["facts"] = json.loads(conversation["facts"])
         return conversation
 
     def list(self, user_id: str | None = None) -> list[dict]:
@@ -110,4 +117,12 @@ class ConversationStore:
                 "UPDATE conversations SET messages = ?, prompt_id = ?, updated_at = ?"
                 " WHERE id = ?",
                 (json.dumps(messages), prompt_id, datetime.now(UTC).isoformat(), conversation_id),
+            )
+
+    def save_facts(self, conversation_id: str, fact_ids: list[str]) -> None:
+        """Replace the ids of the facts the patient has revealed, in reveal order."""
+        with self._connect() as db:
+            db.execute(
+                "UPDATE conversations SET facts = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(fact_ids), datetime.now(UTC).isoformat(), conversation_id),
             )

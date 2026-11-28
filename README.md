@@ -19,7 +19,8 @@ mic ─▶ Deepgram STT ─▶ user turn ─▶ LLM (Claude Sonnet 5.5) ─▶ C
 ```bash
 uv sync
 cp .env.example .env          # add ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, CARTESIA_API_KEY
-uv run patienos               # open the printed URL (prebuilt WebRTC client) and start talking
+(cd frontend && npm install && npm run build)   # once, and after frontend changes
+uv run patienos               # web app at http://localhost:7860/app/ (prebuilt test client at /client)
 uv run patienos-chat --personality shy   # text-only chat, needs only ANTHROPIC_API_KEY
 uv run pytest
 ```
@@ -53,7 +54,7 @@ handshake and realtime messages: [`docs/api.md`](docs/api.md); live schema at
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/cases` | Cases to pick from: `case_id`, `title`, `language` (never the hidden or instructor data) |
+| `GET /api/cases` | Cases to pick from, with a preview: patient, chief complaint, opening line, setting, `fact_count` (never the hidden or instructor data) |
 | `GET /api/personalities` | `personality_id`, `name`, `description` |
 | `POST /api/conversations` | New conversation: `{case_id?, personality_id?, user_id?}` → `201` with its `id` |
 | `GET /api/conversations?user_id=` | Previous conversations, newest first, with `message_count` (no messages) |
@@ -67,6 +68,45 @@ doctor to speak. A `/start` without `conversation_id` (the prebuilt client)
 creates a new conversation from `case_id` / `personality_id` or the defaults.
 In Langfuse, the session id is the conversation id, so every connection to one
 conversation is grouped together.
+
+## Web app
+
+`frontend/` is the trainee's web app (Vite, React, TypeScript), built on the
+"Clinical Light" design: a case picker and the live consultation.
+
+* **Case picker:** the cases with a preview (patient, opening line, number of
+  facts), a personality, and voice or keyboard.
+* **Live consultation:** the conversation (spoken or typed), a mic toggle, and a
+  **fact map** that lists only the facts the patient has revealed so far, grouped
+  by category, with no counts, so it gives no hint of what is left to find. Facts
+  come from the fact judge (see [`docs/api.md`](docs/api.md#fact-map)); unrevealed
+  facts never reach the browser.
+
+### Opening the app
+
+1. Build the frontend once (and again after changing it). Needs Node.js 20.19+ or 22.12+:
+
+   ```bash
+   cd frontend
+   npm install
+   npm run build
+   cd ..
+   ```
+
+2. Put `ANTHROPIC_API_KEY` (or `LLM_PROVIDER=claude-cli`), `DEEPGRAM_API_KEY` and
+   `CARTESIA_API_KEY` in `.env`. The server refuses to start without the speech keys.
+3. Start the backend: `uv run patienos`.
+4. Open **http://localhost:7860/app/** in Chrome, Edge or Firefox. The trailing
+   `/app/` matters: `http://localhost:7860/` opens Pipecat's test client instead.
+5. Pick a case, click **Start consultation** and allow microphone access when the
+   browser asks. You speak first. With **Keyboard** chosen, type instead.
+
+If the page says "Couldn't load the cases", the backend isn't running. If it says
+"Web app not built" in the server log, repeat step 1.
+
+**Hot reload while working on the frontend:** keep `uv run patienos` running, then
+`cd frontend && npm run dev` and open `http://localhost:5173/app/`. Vite forwards
+`/api`, `/start` and `/sessions` to port 7860.
 
 ## Project layout
 

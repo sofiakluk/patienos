@@ -20,6 +20,7 @@ patienos/
 │   ├── session.py                 start or resume a conversation -> session
 │   ├── store.py                   conversation storage (SQLite)
 │   ├── api.py                     HTTP API for a custom frontend
+│   ├── facts.py                   fact map: which facts the patient revealed
 │   ├── prompt.py                  renders the Jinja templates
 │   ├── prompts/*.j2               all prompt text
 │   ├── llm.py                     LLM provider registry
@@ -28,6 +29,7 @@ patienos/
 │   ├── tracing.py                 Langfuse tracing (OpenTelemetry)
 │   └── chat.py                    `patienos-chat`: text-only REPL
 ├── tests/                         39 tests, no network (fakes for Claude and the CLI)
+├── frontend/                      web app (Vite + React): case picker, live consultation
 ├── docs/api.md                    HTTP and realtime API reference
 └── docs/source-files.md           this file
 ```
@@ -274,6 +276,28 @@ stream events go to Pipecat as if they came from the SDK.
 - One temp folder per session is never deleted.
 - It depends on Claude Code CLI flags (`--tools ""`, `--setting-sources ""`,
   `--system-prompt-file`, ...) that may change between versions.
+
+## `facts.py`: fact map
+
+**Purpose.** After every patient reply, a second LLM call (the fact judge, prompt in
+`prompts/fact_tracker_*.j2`) names the case facts the reply revealed. `bot.py` sends
+the result to the browser as an RTVI server message and saves the ids with the
+conversation, so a resume keeps them.
+
+**Guarantees.**
+- Only revealed facts are sent; the facts list and the judge never include
+  `instructor_only` (`test_facts.py::test_case_facts_cover_symptoms_and_hidden_facts_but_not_instructor_data`).
+- Ids the judge makes up are dropped; facts already revealed aren't asked about again
+  (`test_parse_ids_keeps_only_known_ids`, `test_tracker_asks_only_about_locked_facts_and_keeps_reveal_order`).
+- New facts are saved and sent once, after the reply, without blocking the next turn
+  (`test_track_facts_sends_and_saves_new_facts_after_a_reply`).
+- Old databases get the `facts` column on open (`test_store_adds_facts_column_to_an_old_database`).
+
+**Limitations.**
+- An LLM judgement: it can miss a reveal or count one that isn't there.
+- One extra LLM call per reply (set `FACTS_MODEL` to a small model, or
+  `FACTS_TRACKING=false` to turn it off).
+- Not checked in a live voice session yet.
 
 ## `api.py`: HTTP API for a custom frontend
 
