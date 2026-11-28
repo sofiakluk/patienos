@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { initials, type CasePreview, type Fact } from "./api";
-import { ArrowIcon, CheckCircleIcon, MicIcon, MicOffIcon, UnlockIcon } from "./icons";
+import { initials, type CasePreview, type Fact, type SafeguardCategory, type SafeguardFlag } from "./api";
+import { ArrowIcon, CheckCircleIcon, MicIcon, MicOffIcon, UnlockIcon, WarningIcon } from "./icons";
 import { useConsultation, type Status } from "./useConsultation";
 
 type Props = {
@@ -104,7 +104,8 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
             )}
             {c.messages.map((m) => (
               <li key={m.id} className={`msg msg-${m.role}`}>
-                <span className="bubble">{m.text || "…"}</span>
+                <span className={`bubble${m.flag ? " is-flagged" : ""}`}>{m.text || "…"}</span>
+                {m.flag && <SafeguardNote flag={m.flag} />}
                 <RevealNote label="Found" facts={m.revealed.filter((f) => f.asked)} />
                 <RevealNote
                   label="Told unprompted"
@@ -255,6 +256,25 @@ function RevealNote({ label, facts, volunteered = false }: { label: string; fact
     <span className={`found-note${volunteered ? " is-volunteered" : ""}`}>
       <UnlockIcon />
       {label}: {facts.map((f) => shortText(f.text)).join(" · ")}
+    </span>
+  );
+}
+
+const SAFEGUARD_LABELS: Record<SafeguardCategory, string> = {
+  off_task: "Off-task",
+  unprofessional: "Unprofessional",
+  harassment: "Inappropriate",
+  sim_break: "Breaks the simulation",
+};
+
+/** Safeguarding warning under a flagged doctor line. It never blocks the reply. */
+function SafeguardNote({ flag }: { flag: SafeguardFlag }) {
+  return (
+    <span className={`safeguard-note is-${flag.category}`} role="alert">
+      <WarningIcon />
+      <span>
+        <strong>{SAFEGUARD_LABELS[flag.category] ?? "Flagged"}:</strong> {flag.reason}
+      </span>
     </span>
   );
 }

@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .env
 evals/results/
+.idea
 debriefs/
 .DS_Store
 var/

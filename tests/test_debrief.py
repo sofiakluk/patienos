@@ -101,7 +101,8 @@ def test_dashboard_renders_and_escapes():
     turns = transcript_from_messages(MESSAGES + [{"role": "user", "content": "<script>x</script>"}])
     r = score(CASE, turns, _extraction(), session_id="s", personality_id="p", model="m")
     html = render_dashboard(r)
-    assert f"2 of {len(CASE.hidden_facts)} hidden facts uncovered" in html
+    critical = r.by_importance[Importance.critical]
+    assert f"{critical.uncovered} of {critical.total} uncovered" in html
     assert "<script>" not in html
     assert "not found verbatim" in html
 
@@ -132,3 +133,66 @@ def test_sample_report_has_feelings_chart():
     assert {p.turn for p in report.feelings[1:]} <= doctor
     html = render_dashboard(report)
     assert "How the patient felt" in html and 'class="fline s-trust"' in html
+
+
+async def test_debrief_is_traced_under_the_conversation(tmp_path, monkeypatch, span_exporter):
+    import json
+
+    from opentelemetry import trace
+
+    async def fake_extract(settings, case, turns):
+        e = _extraction()
+        e.facts[0].patient_quote = "something the patient never said"  # unverifiable
+        return e
+
+    monkeypatch.setattr("patienos.debrief.extract", fake_extract)
+    with trace.get_tracer("test").start_as_current_span("conversation") as conversation:
+        parent = trace.set_span_in_context(conversation)
+    settings = Settings(_env_file=None, debriefs_dir=tmp_path)
+    report = await run_debrief(
+        settings, CASE, MESSAGES, session_id="s1", personality_id="shy", trace_parent=parent
+    )
+
+    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "debrief"]
+    assert span.parent.span_id == conversation.get_span_context().span_id
+    assert span.attributes["langfuse.observation.type"] == "evaluator"
+    out = json.loads(span.attributes["langfuse.observation.output"])
+    assert (out["uncovered"], out["total"]) == (report.overall.uncovered, report.overall.total)
+    missed = list(span.attributes["langfuse.observation.metadata.missed"])
+    assert missed == [r.fact_id for r in report.facts if not r.uncovered]
+    unverified = list(span.attributes["langfuse.observation.metadata.unverified_quotes"])
+    assert "radiation_left_arm_jaw" in unverified
+    assert unverified == [
+        r.fact_id
+        for r in report.facts
+        if not (r.student_quote_verified and r.patient_quote_verified)
+    ]
+    assert span.attributes["langfuse.observation.level"] == "WARNING"
+
+
+async def test_debrief_model_call_is_a_generation_with_usage(monkeypatch, span_exporter):
+    from patienos.debrief import extract
+
+    async def fake_cli(settings, prompt):
+        usage = {"input_tokens": 2, "cache_creation_input_tokens": 1198, "output_tokens": 300}
+        return _extraction(), usage
+
+    monkeypatch.setattr("patienos.debrief._extract_claude_cli", fake_cli)
+    settings = Settings(_env_file=None, debrief_provider="claude-cli")
+    await extract(settings, CASE, transcript_from_messages(MESSAGES))
+
+    (span,) = [s for s in span_exporter.get_finished_spans() if s.name == "debrief_llm"]
+    assert span.attributes["langfuse.observation.type"] == "generation"
+    assert span.attributes["gen_ai.request.model"] == settings.debrief_model
+    assert span.attributes["gen_ai.usage.input_tokens"] == 1200  # cached prompt included
+    assert span.attributes["gen_ai.usage.output_tokens"] == 300
+    assert '"fact_id"' in span.attributes["langfuse.observation.output"]
+
+
+def test_pipecat_still_exposes_the_conversation_context_bot_py_reads():
+    # bot.py reads this private field to put the debrief in the conversation's trace.
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.worker import PipelineWorker
+
+    worker = PipelineWorker(Pipeline([]), enable_tracing=True)
+    assert callable(worker._tracing_context.get_conversation_context)

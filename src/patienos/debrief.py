@@ -11,6 +11,10 @@ the doctor/patient quotes that show it. Everything else is deterministic:
   invented is kept but flagged (`*_quote_verified = False`) in the dashboard,
   so a reviewer can double-check that judgement.
 
+Traced in Langfuse under the conversation: a `debrief` evaluator (scores,
+missed facts, unverified quotes) with the model call as a `debrief_llm`
+generation (prompt, structured output, token usage).
+
 The extraction runs on `DEBRIEF_PROVIDER` (defaults to `LLM_PROVIDER`):
 `anthropic` uses the API with structured outputs; `claude-cli` uses the
 logged-in `claude` CLI with `--json-schema`, like the patient's dev stopgap.
@@ -28,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+from opentelemetry import trace
+from opentelemetry.context import Context
 from pydantic import BaseModel, Field
 
 from patienos.config import Settings
@@ -40,6 +46,7 @@ from patienos.models import HiddenFact, Importance, PatientCase
 # --------------------------------------------------------------------------- #
 
 _SPEAKERS = {"user": "Doctor", "assistant": "Patient"}
+_tracer = trace.get_tracer("patienos.debrief")
 
 
 class Turn(BaseModel):
@@ -155,7 +162,7 @@ def build_extraction_prompt(case: PatientCase, turns: list[Turn]) -> str:
     )
 
 
-async def _extract_anthropic(settings: Settings, prompt: str) -> Extraction:
+async def _extract_anthropic(settings: Settings, prompt: str) -> tuple[Extraction, dict]:
     import anthropic
 
     if not settings.anthropic_api_key:
@@ -176,10 +183,10 @@ async def _extract_anthropic(settings: Settings, prompt: str) -> Extraction:
         raise RuntimeError(f"debrief extraction refused: {resp.stop_details}")
     if resp.parsed_output is None:
         raise RuntimeError(f"debrief extraction returned no output (stop: {resp.stop_reason})")
-    return resp.parsed_output
+    return resp.parsed_output, resp.usage.model_dump()
 
 
-async def _extract_claude_cli(settings: Settings, prompt: str) -> Extraction:
+async def _extract_claude_cli(settings: Settings, prompt: str) -> tuple[Extraction, dict]:
     workdir = Path(tempfile.mkdtemp(prefix="patienos-debrief-"))
     system_file = workdir / "system_prompt.txt"
     system_file.write_text(_SYSTEM, encoding="utf-8")
@@ -212,16 +219,35 @@ async def _extract_claude_cli(settings: Settings, prompt: str) -> Extraction:
         raise RuntimeError(f"claude CLI failed: {err.decode(errors='replace')[:500]}") from None
     if result.get("is_error") or "structured_output" not in result:
         raise RuntimeError(f"claude CLI failed: {result.get('result') or result.get('subtype')}")
-    return Extraction.model_validate(result["structured_output"])
+    return Extraction.model_validate(result["structured_output"]), result.get("usage") or {}
 
 
 async def extract(settings: Settings, case: PatientCase, turns: list[Turn]) -> Extraction:
     provider = settings.debrief_provider or settings.llm_provider
     prompt = build_extraction_prompt(case, turns)
-    if provider == "claude-cli":
-        return await _extract_claude_cli(settings, prompt)
-    # "openai" also points at Anthropic today; structured outputs need the native API.
-    return await _extract_anthropic(settings, prompt)
+    with _tracer.start_as_current_span(
+        "debrief_llm",
+        attributes={
+            "langfuse.observation.type": "generation",
+            "gen_ai.request.model": settings.debrief_model,
+            "langfuse.observation.metadata.provider": provider,
+            "langfuse.observation.input": json.dumps(
+                [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}]
+            ),
+        },
+    ) as span:
+        if provider == "claude-cli":
+            extraction, usage = await _extract_claude_cli(settings, prompt)
+        else:
+            # "openai" also points at Anthropic today; structured outputs need the native API.
+            extraction, usage = await _extract_anthropic(settings, prompt)
+        span.set_attribute("langfuse.observation.output", extraction.model_dump_json())
+        # `input_tokens` excludes the cached part of the prompt; count all of it.
+        cached = ("cache_creation_input_tokens", "cache_read_input_tokens")
+        input_tokens = sum(usage.get(k) or 0 for k in ("input_tokens", *cached))
+        span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
+        span.set_attribute("gen_ai.usage.output_tokens", usage.get("output_tokens") or 0)
+        return extraction
 
 
 # --------------------------------------------------------------------------- #
@@ -450,26 +476,64 @@ async def run_debrief(
     personality_id: str,
     feelings: FeelingState | None = None,
     delivery: list[DeliveryTurn] | None = None,
+    trace_parent: Context | None = None,
 ) -> DebriefReport | None:
-    """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said."""
+    """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said.
+
+    `trace_parent` is the conversation span's context, so the debrief shows up in
+    the conversation's trace; without it the debrief gets a trace of its own.
+    """
     from patienos.dashboard import render_dashboard
 
     turns = transcript_from_messages(messages)
     if not any(t.speaker == "Patient" for t in turns):
         logger.info(f"debrief {session_id}: empty conversation, skipped")
         return None
-    extraction = await extract(settings, case, turns)
-    report = score(
-        case,
-        turns,
-        extraction,
-        session_id=session_id,
-        personality_id=personality_id,
-        model=settings.debrief_model,
-    )
-    report.feelings = feeling_points(feelings, turns)
-    report.delivery = delivery or []
-    report.ring = ring_scores(report.overall, report.feelings, report.delivery)
+    with _tracer.start_as_current_span(
+        "debrief",
+        context=trace_parent,
+        attributes={
+            "langfuse.observation.type": "evaluator",
+            "langfuse.session.id": session_id,
+            "langfuse.observation.input": render_transcript(turns),
+        },
+    ) as span:
+        extraction = await extract(settings, case, turns)
+        report = score(
+            case,
+            turns,
+            extraction,
+            session_id=session_id,
+            personality_id=personality_id,
+            model=settings.debrief_model,
+        )
+        report.feelings = feeling_points(feelings, turns)
+        report.delivery = delivery or []
+        report.ring = ring_scores(report.overall, report.feelings, report.delivery)
+        span.set_attribute(
+            "langfuse.observation.output",
+            json.dumps(
+                {
+                    "uncovered": report.overall.uncovered,
+                    "total": report.overall.total,
+                    "by_importance": {
+                        k.value: t.model_dump() for k, t in report.by_importance.items()
+                    },
+                }
+            ),
+        )
+        span.set_attribute(
+            "langfuse.observation.metadata.missed",
+            [r.fact_id for r in report.facts if not r.uncovered],
+        )
+        unverified = [
+            r.fact_id
+            for r in report.facts
+            if not (r.student_quote_verified and r.patient_quote_verified)
+        ]
+        span.set_attribute("langfuse.observation.metadata.unverified_quotes", unverified)
+        if unverified:  # a quote the model couldn't back with the transcript
+            span.set_attribute("langfuse.observation.level", "WARNING")
     out = settings.debriefs_dir
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{_safe(session_id)}.json").write_text(report.model_dump_json(indent=2), "utf-8")
