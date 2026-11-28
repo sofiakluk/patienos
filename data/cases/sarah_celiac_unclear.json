@@ -581,6 +581,27 @@
       "Occult GI blood loss",
       "Giardiasis"
     ],
+    "investigations": [
+      {
+        "id": "exam",
+        "result": "Pale. Mouth ulcers. Brittle nails, thinning hair. Abdomen mildly distended, non-tender."
+      },
+      {
+        "id": "coeliac_serology",
+        "key": true,
+        "result": "tTG-IgA strongly positive; total IgA normal. Suggests coeliac disease: confirm with duodenal biopsy while she keeps eating gluten."
+      },
+      {
+        "id": "fbc",
+        "key": true,
+        "result": "Hb 10.1 g/dL (low), microcytic."
+      },
+      {
+        "id": "ferritin",
+        "key": true,
+        "result": "Ferritin 6 µg/L: iron deficiency, despite three courses of oral iron."
+      }
+    ],
     "learning_objectives": [
       "Iron deficiency that does not respond to oral iron in a young woman without heavy periods = look for malabsorption (coeliac) or GI blood loss",
       "Coeliac disease is commonly misdiagnosed as IBS; guidelines recommend serology in IBS-type symptoms",

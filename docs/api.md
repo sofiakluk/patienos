@@ -87,6 +87,21 @@ presenting symptoms plus the hidden facts.
 
 Any personality works with any case.
 
+### `GET /api/investigations`
+
+The tests a doctor can order during the consultation (`data/investigations.json`).
+The list is the same for every case, so it gives nothing away; it never contains a
+case's results. Ordering goes over the live connection (see [Ordering tests](#ordering-tests)).
+
+```json
+[
+  { "id": "cxr", "name": "Chest X-ray", "kind": "imaging", "aliases": ["CXR", "chest x ray", "chest radiograph", "x-ray of the chest"] },
+  { "id": "bnp", "name": "NT-proBNP", "kind": "lab", "aliases": ["BNP", "natriuretic peptide", "pro-BNP"] }
+]
+```
+
+`kind` is one of `bedside`, `lab`, `ecg`, `imaging`, `procedure`.
+
 ### `POST /api/conversations`
 
 Creates an empty conversation. Every field is optional; missing ones fall back to
@@ -242,6 +257,7 @@ them into callbacks and methods. These are the ones a PatienOS frontend needs.
 |---|---|---|
 | `client-ready` | sent on connect | The bot logs it and waits for the doctor |
 | `send-text` `{content, options?}` | `client.sendText(text)` | Typed doctor line, answered like speech. `options.run_immediately` (default `true`) and `options.audio_response` (default `true`; `false` means a text-only reply). Traced as its own turn and saved like speech. |
+| `client-message` `order_test` `{test}` | `client.sendClientRequest("order_test", {test})` | Orders a test by id, name or alias. Resolves with its result; rejects with `data.error` if no test matches. See [Ordering tests](#ordering-tests). |
 | `disconnect-bot` | `client.disconnectBot()` | Ends the session; the transcript is saved |
 
 ### Bot to client
@@ -257,7 +273,7 @@ them into callbacks and methods. These are the ones a PatienOS frontend needs.
 | `bot-interrupted` | The doctor talked over the patient |
 | `error` | Show it, then reconnect or leave |
 | `metrics` | Processing time and time to first byte per service, for debugging |
-| `server-message` | `{"type": "facts", ...}`: the [fact map](#fact-map). `{"type": "safeguard_flag", ...}`: a [safeguarding warning](#safeguarding-warnings). Other types are reserved for later features, such as lab results. |
+| `server-message` | `{"type": "facts", ...}`: the [fact map](#fact-map). `{"type": "safeguard_flag", ...}`: a [safeguarding warning](#safeguarding-warnings). `{"type": "orders", "orders": [...]}`: tests ordered so far, sent on connect after a resume (see [Ordering tests](#ordering-tests)). |
 
 The live captions and the stored transcript can differ slightly. After a session,
 treat `GET /api/conversations/{id}` as the record.
@@ -295,6 +311,43 @@ a resumed conversation shows what was already found.
 - It's an LLM judgement: it can miss a reveal or count one that isn't there.
 - `FACTS_TRACKING=false` turns it off. `FACTS_MODEL` picks a smaller model for it
   (default: `LLM_MODEL`, same provider).
+
+### Ordering tests
+
+The doctor can order tests (bloods, ECG, X-ray, examination...) during the talk.
+The answer goes to the doctor only:
+
+```js
+const result = await client.sendClientRequest("order_test", { test: "cxr" });
+```
+
+```json
+{
+  "id": "cxr",
+  "name": "Chest X-ray",
+  "kind": "imaging",
+  "turn": 4,
+  "result": "Cardiomegaly, bilateral pleural effusions and pulmonary congestion: pulmonary oedema. No consolidation.",
+  "key": true,
+  "images": [{ "url": "/media/margaret_heart_failure_hoh/cxr-....webp", "caption": "...", "source": "<article>. <journal> <year>. PMCID, CC BY. <link> (via MultiCaRe)" }],
+  "ordered_at": "2026-11-28T21:40:12+00:00"
+}
+```
+
+- `test` may be the id, the name or an alias, in any case. No match: the request
+  rejects with `data.error` ("... is not available in this case.").
+- The result is the case's own (`instructor_only.investigations`). A catalogue test
+  the case doesn't list comes back normal. Vital signs and the examination come from
+  the case's `vitals` and `exam_findings` unless it lists them.
+- `turn` is the number of doctor turns before the order.
+- `key` says whether the case expects this test; the web app shows key tests green and
+  others grey. Key tests not ordered yet are never sent; the debrief lists the missed ones.
+- The patient only hears that a test was ordered (a note in the LLM context, no
+  reply), never the result. Before the doctor's first line there is no note.
+- Orders are saved with the conversation, sent again as `{"type": "orders"}` after a
+  resume, and listed in the debrief with the key tests that were missed.
+- Images are served at `/media`. shortcut: openly, so a guessed file name shows an
+  image before its test is ordered (never the result text).
 
 ### Safeguarding warnings
 

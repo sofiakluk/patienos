@@ -454,6 +454,37 @@
       "Autoimmune pancreatitis",
       "Hepatitis"
     ],
+    "investigations": [
+      {
+        "id": "lft",
+        "result": "Bilirubin 14 mg/dL, mostly conjugated; ALP and GGT markedly raised. Obstructive (cholestatic) picture."
+      },
+      {
+        "id": "ca19_9",
+        "key": true,
+        "result": "410 U/mL (normal < 37)."
+      },
+      {
+        "id": "ct_abdomen",
+        "key": true,
+        "result": "3 cm mass in the head of the pancreas with a dilated bile duct. No liver metastases."
+      },
+      {
+        "id": "ct_chest",
+        "result": "No lung metastases.",
+        "images": [
+          {
+            "file": "walter_pancreatic_bad_news/ct_chest-PMC7373832_41824_2020_82_Fig1_HTML_a_1_2.webp",
+            "caption": "Initial CT thorax demonstrated no acute pulmonary infiltrates or lymphadenopathy (a).",
+            "source": "A twisted tale-radiological imaging features of COVID-19 on 18F-FDG PET/CT. Eur J Hybrid Imaging 2020. PMC7373832, CC BY. https://pubmed.ncbi.nlm.nih.gov/32835159/ (via MultiCaRe)"
+          }
+        ]
+      },
+      {
+        "id": "mrcp",
+        "result": "Dilated bile ducts inside and outside the liver, down to a narrowing at the pancreatic head."
+      }
+    ],
     "learning_objectives": [
       "SPIKES: Setting, Perception ('what do you know so far?'), Invitation, Knowledge (warning shot, plain words, small chunks), Emotions (name them, allow silence), Strategy & Summary",
       "Use the word 'cancer' clearly at some point; avoid only euphemisms",

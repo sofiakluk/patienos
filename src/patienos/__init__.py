@@ -33,6 +33,7 @@ def main() -> None:
     sys.modules["__main__"].bot = bot
     app.include_router(router)  # /api/... for the custom frontend, same port as /start
     _serve_frontend(app)
+    _serve_media(app, settings)
     run_pipecat()
 
 
@@ -63,6 +64,23 @@ def _add_debrief_routes(settings) -> None:
             # The extraction takes a few seconds after hang-up; the page reloads itself.
             return HTMLResponse(render_pending(), status_code=404)
         return HTMLResponse(render_dashboard(report))
+
+
+def _serve_media(app, settings) -> None:
+    """Images shown with test results (case `investigations`), at /media.
+
+    shortcut: served openly, so someone who guesses a file name sees an image
+    before ordering its test. The result text never is; serve images through the
+    conversation (only once ordered) if that matters.
+    """
+    import mimetypes
+
+    from fastapi.staticfiles import StaticFiles
+
+    # MultiCaRe images are WebP, which Windows' type registry often doesn't know.
+    mimetypes.add_type("image/webp", ".webp")
+    settings.media_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
 
 
 def _serve_frontend(app) -> None:

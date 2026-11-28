@@ -8,7 +8,7 @@ import {
   type UserInputData,
 } from "@pipecat-ai/client-js";
 import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
-import type { Fact, FactsMessage, SafeguardFlag } from "./api";
+import type { Fact, FactsMessage, OrderedTest, OrdersMessage, SafeguardFlag } from "./api";
 
 export type Status = "connecting" | "ready" | "ended" | "error";
 
@@ -36,6 +36,7 @@ export function useConsultation(conversationId: string, voice: boolean) {
   const [micOn, setMicOn] = useState(voice);
   const [doctorSpeaking, setDoctorSpeaking] = useState(false);
   const [patientSpeaking, setPatientSpeaking] = useState(false);
+  const [orders, setOrders] = useState<OrderedTest[]>([]);
 
   const clientRef = useRef<PipecatClient | null>(null);
   const nextId = useRef(1);
@@ -105,7 +106,11 @@ export function useConsultation(conversationId: string, voice: boolean) {
     };
 
     const onServerMessage = (data: unknown) => {
-      const msg = data as FactsMessage | SafeguardFlag | null;
+      const msg = data as FactsMessage | SafeguardFlag | OrdersMessage | null;
+      if (msg?.type === "orders") {
+        setOrders(msg.orders); // tests ordered before a resume
+        return;
+      }
       if (msg?.type === "safeguard_flag") {
         onSafeguardFlag(msg);
         return;
@@ -181,6 +186,23 @@ export function useConsultation(conversationId: string, voice: boolean) {
     await client.sendText(text.trim());
   }, []);
 
+  /** Order a test by id, name or alias; resolves with its result, rejects if unavailable. */
+  const orderTest = useCallback(async (test: string) => {
+    const client = clientRef.current;
+    if (!client) throw new Error("Not connected to the patient.");
+    try {
+      const result = (await client.sendClientRequest("order_test", { test })) as OrderedTest;
+      setOrders((o) => [...o, result]);
+      return result;
+    } catch (e) {
+      // The bot answers an unknown test with an error response carrying its message.
+      const detail =
+        (e as { data?: { error?: string } } | undefined)?.data?.error ??
+        (e instanceof Error ? e.message : null);
+      throw new Error(detail ?? `${test} is not available in this case.`);
+    }
+  }, []);
+
   const toggleMic = useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
@@ -202,6 +224,8 @@ export function useConsultation(conversationId: string, voice: boolean) {
     micOn,
     doctorSpeaking,
     patientSpeaking,
+    orders,
+    orderTest,
     sendText,
     toggleMic,
     end,

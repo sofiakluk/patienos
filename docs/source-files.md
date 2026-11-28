@@ -316,6 +316,39 @@ level when a fact was volunteered.
   `FACTS_TRACKING=false` to turn it off).
 - Not checked in a live voice session yet.
 
+## `investigations.py`: tests ordered during the talk
+
+**Purpose.** Resolves an order (id, name or alias from `data/investigations.json`)
+to the case's result in `instructor_only.investigations`, or the catalogue's normal
+result; vital signs and examination fall back to the case's `vitals` and
+`exam_findings`. `bot.py` (`take_orders`) answers `order_test` client requests,
+saves the orders, and tells the patient model a test was ordered (system note, no
+reply). The debrief lists the orders and the key tests that were missed.
+
+**Guarantees.**
+- Every test name belongs to one test; every case result is for a catalogue test,
+  and its images exist (`test_investigations.py::test_catalogue_names_each_test_once`,
+  `test_case_results_are_for_catalogue_tests_and_their_images_exist`).
+- No result text is ever in the patient's prompt (`test_patient_prompt_never_contains_a_result`);
+  the patient's note names the test, not the result
+  (`test_a_live_order_answers_the_doctor_saves_it_and_tells_the_patient`).
+- The doctor sees whether an ordered test is key (shown green), never which key tests
+  are still missing (`test_the_doctor_sees_whether_an_ordered_test_is_key`).
+- No note before the first message, where a system message would become the
+  system prompt (`test_an_order_before_anyone_spoke_adds_no_note_and_unknown_tests_fail`).
+- Orders survive a resume; old databases get the `orders` column
+  (`test_orders_are_stored_and_reloaded_on_resume`, `test_old_databases_get_the_orders_column`).
+
+**Limitations.**
+- Results arrive instantly; there is no waiting time for a lab or a scan.
+- A test the case doesn't list is normal, so a case must list every abnormal result
+  its diagnosis implies.
+- By design, tests are ordered from the Tests panel only: never by voice (saying
+  "let's get an X-ray" orders nothing) and not from the text chat (`patienos-chat`).
+- Images are served openly at `/media` (see `api.md`).
+- Images from MultiCaRe (`scripts/multicare_match.py`) belong to other real
+  patients and are small (about 350 px); a person picks one whose caption fits.
+
 ## `api.py`: HTTP API for a custom frontend
 
 **Purpose.** The `/api/...` routes listed in the README, added to Pipecat's runner

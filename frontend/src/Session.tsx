@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { initials, type CasePreview, type Fact, type SafeguardCategory, type SafeguardFlag } from "./api";
+import {
+  initials,
+  listInvestigations,
+  type CasePreview,
+  type CatalogueTest,
+  type Fact,
+  type OrderedTest,
+  type SafeguardCategory,
+  type SafeguardFlag,
+} from "./api";
 import { ArrowIcon, CheckCircleIcon, MicIcon, MicOffIcon, UnlockIcon, WarningIcon } from "./icons";
 import { useConsultation, type Status } from "./useConsultation";
 
@@ -19,7 +28,9 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
   // (run_debrief skips a conversation without a patient turn), so only then is
   // there a debrief to open; otherwise its page would say "preparing" forever.
   const hasDebrief = c.messages.some((m) => m.role === "patient" && m.text.trim() !== "");
+  const [leaving, setLeaving] = useState(false); // "End consultation" clicked: on the way out
   const live = c.status === "ready";
+  const sources = imageSources(c.orders);
 
   const transcriptEnd = useRef<HTMLLIElement | null>(null);
   useEffect(() => {
@@ -43,6 +54,9 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
       onLeave();
       return;
     }
+    // Hanging up flips the status to "ended" a moment before the page changes;
+    // without this the "consultation has ended" banner flashes up in between.
+    setLeaving(true);
     await c.end();
     if (hasDebrief) window.location.assign(debriefUrl(conversationId));
     else onLeave();
@@ -65,8 +79,12 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
           </span>
         </span>
         <StatusChip status={c.status} patientSpeaking={c.patientSpeaking} doctorSpeaking={c.doctorSpeaking} />
-        <button type="button" className="btn-dark" onClick={endOrLeave}>
-          {c.status === "ended" || c.status === "error" ? "Back to cases" : "End consultation"}
+        <button type="button" className="btn-dark" onClick={endOrLeave} disabled={leaving}>
+          {leaving
+            ? "Ending…"
+            : c.status === "ended" || c.status === "error"
+              ? "Back to cases"
+              : "End consultation"}
         </button>
       </header>
 
@@ -75,7 +93,8 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
           {c.error} Check that the backend is running and its API keys are set, then try again.
         </p>
       )}
-      {c.status === "ended" && (
+      {/* Only when the call ended by itself (connection lost, server hung up). */}
+      {c.status === "ended" && !leaving && (
         <div className="notice banner ended-banner" role="status">
           <span>
             {hasDebrief
@@ -92,7 +111,10 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
       )}
 
       <div className="session-layout">
-        <FactMapPanel unlocked={c.facts.unlocked} newIds={c.facts.newIds} />
+        <div className="session-side">
+          <FactMapPanel unlocked={c.facts.unlocked} newIds={c.facts.newIds} />
+          <TestsPanel orders={c.orders} orderTest={c.orderTest} live={live} sources={sources} />
+        </div>
 
         <section aria-labelledby="conversation-title" className="card conversation">
           <div className="conversation-head">
@@ -172,12 +194,180 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
           </form>
         </section>
       </div>
+
+      {sources.length > 0 && <ImageSources sources={sources} />}
     </div>
   );
 }
 
 /** The post-call debrief, served by the backend (not part of this app). */
 const debriefUrl = (conversationId: string) => `/debrief/${encodeURIComponent(conversationId)}`;
+
+/**
+ * Order tests (bloods, ECG, X-ray...) and read their results. The list to pick
+ * from is the same for every case, so it gives nothing away; the patient only
+ * hears that a test was ordered, never the result.
+ */
+function TestsPanel({
+  orders,
+  orderTest,
+  live,
+  sources,
+}: {
+  orders: OrderedTest[];
+  orderTest: (test: string) => Promise<OrderedTest>;
+  live: boolean;
+  /** Image citations, numbered as in the "Image sources" list at the bottom of the page. */
+  sources: string[];
+}) {
+  const [catalogue, setCatalogue] = useState<CatalogueTest[]>([]);
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // The list scrolls inside the panel, newest first: show each new result at the top.
+  const resultsRef = useRef<HTMLOListElement | null>(null);
+  useEffect(() => {
+    resultsRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [orders.length]);
+
+  useEffect(() => {
+    listInvestigations()
+      .then(setCatalogue)
+      .catch(() => setCatalogue([])); // typing a test name still works without the list
+  }, []);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const text = query.trim();
+    if (!text || !live || busy) return;
+    // A name picked from the list orders by id; anything else is matched by the bot.
+    const picked = catalogue.find((t) => t.name.toLowerCase() === text.toLowerCase());
+    setBusy(true);
+    setError(null);
+    try {
+      await orderTest(picked?.id ?? text);
+      setQuery("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The test could not be ordered.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="tests-title" className="card tests-panel">
+      <h2 id="tests-title" className="title-sm">
+        Tests
+      </h2>
+      <form className="order-form" onSubmit={submit}>
+        <label className="order-field">
+          <span className="sr-only">Test to order</span>
+          <input
+            type="text"
+            list="test-catalogue"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Order a test, e.g. chest X-ray"
+            disabled={!live || busy}
+          />
+          <datalist id="test-catalogue">
+            {catalogue.map((t) => (
+              <option key={t.id} value={t.name} />
+            ))}
+          </datalist>
+        </label>
+        <button type="submit" className="btn-primary btn-sm" disabled={!live || busy || !query.trim()}>
+          {busy ? "Ordering…" : "Order"}
+        </button>
+      </form>
+      {error && (
+        <p className="alert small" role="alert">
+          {error}
+        </p>
+      )}
+
+      {orders.length === 0 ? (
+        <p className="muted small">Results appear here. The patient won't hear them.</p>
+      ) : (
+        <ol
+          ref={resultsRef}
+          className="results"
+          aria-live="polite"
+          aria-label="Test results, newest first"
+          tabIndex={0}
+        >
+          {[...orders].reverse().map((o) => (
+            <li key={`${o.id}-${o.ordered_at}`} className={`result ${o.key ? "is-key" : "is-other"}`}>
+              <div className="result-head">
+                <span className="result-name">{o.name}</span>
+                {o.key && <span className="badge badge-key">Key test</span>}
+                <span className="muted small">turn {o.turn}</span>
+              </div>
+              <p className="result-text">{o.result}</p>
+              {o.images.map((img) => (
+                <figure key={img.url} className="result-img">
+                  <a href={img.url} target="_blank" rel="noreferrer">
+                    <img src={img.url} alt={img.caption ?? o.name} loading="lazy" />
+                  </a>
+                  <figcaption>
+                    {img.caption}{" "}
+                    <a className="source-ref" href={`#source-${sources.indexOf(img.source) + 1}`}>
+                      [{sources.indexOf(img.source) + 1}]
+                    </a>
+                  </figcaption>
+                </figure>
+              ))}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** Citations of the images shown, in the order they first appeared (unique). */
+function imageSources(orders: OrderedTest[]): string[] {
+  return [...new Set(orders.flatMap((o) => o.images.map((i) => i.source)))];
+}
+
+/** Bottom-of-page list of where the images come from, with the dataset credit. */
+function ImageSources({ sources }: { sources: string[] }) {
+  return (
+    <footer className="image-sources" aria-labelledby="image-sources-title">
+      <h2 id="image-sources-title" className="eyebrow">
+        Image sources
+      </h2>
+      <ol>
+        {sources.map((s, i) => (
+          <li key={s} id={`source-${i + 1}`}>
+            {linkify(s)}
+          </li>
+        ))}
+      </ol>
+      <p>
+        Images from the MultiCaRe dataset (de-identified PubMed Central case reports),{" "}
+        <a href="https://doi.org/10.5281/zenodo.10079369" target="_blank" rel="noreferrer">
+          doi:10.5281/zenodo.10079369
+        </a>
+        . They show other patients, chosen to match this case.
+      </p>
+    </footer>
+  );
+}
+
+/** Plain text with its https:// addresses as links. */
+function linkify(text: string) {
+  return text.split(/(https?:\/\/\S+)/).map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
 
 // No counts or totals: how many facts exist would hint at what is left to find.
 function FactMapPanel({ unlocked, newIds }: { unlocked: Fact[]; newIds: string[] }) {

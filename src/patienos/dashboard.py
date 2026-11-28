@@ -13,10 +13,12 @@ are served at `/debrief` and while the extraction runs.
 from __future__ import annotations
 
 import math
+import re
 from html import escape
 
 from patienos.debrief import (
     DebriefReport,
+    KeyTest,
     FactResult,
     FeelingPoint,
     RingSegment,
@@ -26,6 +28,7 @@ from patienos.debrief import (
 )
 from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, DeliveryTurn
 from patienos.facts import CATEGORY_LABELS
+from patienos.investigations import OrderedTest
 from patienos.models import FEELINGS, Importance
 
 _LABELS = {
@@ -41,7 +44,7 @@ _CSS = """
 :root{--bg:#f4f5f7;--surface:#fff;--ink:#14171c;--ink-2:#353a42;--muted:#586070;
 --line:#dde1e6;--fill:#eef1f5;--blue:#2b50d6;--blue-ink:#1e3a9e;--blue-tint:#e8edfc;
 --blue-soft:#9ab0f0;--red:#b42318;--red-ink:#8f1d14;--red-tint:#fdecea;--amber-ink:#7a4b00;
---amber-tint:#fdf3e1;--font:Inter,system-ui,sans-serif;
+--amber-tint:#fdf3e1;--green:#13803f;--green-ink:#0d5c2d;--green-tint:#e4f4ea;--green-soft:#9fd3b2;--font:Inter,system-ui,sans-serif;
 --font-display:"Space Grotesk",Inter,system-ui,sans-serif;--gutter:clamp(16px,3vw,32px);
 color-scheme:light}
 *{box-sizing:border-box}
@@ -173,8 +176,37 @@ background:var(--surface);border:1.5px solid var(--line);color:inherit;text-deco
 .session-row-text{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .session-row-name{font-size:16px;font-weight:600}
 .footnote{margin:0;font-size:13px;color:var(--muted)}
+.tests{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.test>details>summary{padding:12px 14px}
+.test-more{display:flex;flex-direction:column;gap:6px;padding:0 14px 12px}
+.test .fx-chev{color:var(--muted);margin-top:1px}
+.tests-none{margin:0;padding:0 20px 20px}
+.test.is-missed{padding:12px 14px}
+.test{border-radius:10px;border:1.5px solid var(--line);display:flex;
+flex-direction:column;gap:6px}
+.test.is-missed{border-color:#f4c3bd}
+/* Key tests green, other tests grey; a key test never ordered stays red. */
+.test.is-key{background:var(--green-tint);border-color:var(--green-soft)}
+.test.is-key .test-name{color:var(--green-ink)}
+.test.is-other{background:var(--bg);border-color:var(--line)}
+.test.is-other .test-name{color:var(--ink-2)}
+.badge-key{background:var(--green);color:#fff}
+.test-top{display:flex;align-items:flex-start;gap:10px}
+.test.is-key .fact-icon{color:var(--green)}
+.test.is-other .fact-icon{color:var(--muted)}
+.test.is-missed .fact-icon{color:var(--red)}
+.test-name{flex-grow:1;font-weight:600;font-size:15px}
+.test-result{margin:0 0 0 28px;font-size:14px;line-height:1.45;color:var(--ink-2)}
+.test-imgs{display:flex;flex-wrap:wrap;gap:10px;margin-left:28px}
+.test-imgs figure{margin:0;max-width:220px;font-size:12px;color:var(--muted)}
+.test-imgs img{display:block;width:100%;border-radius:8px;border:1px solid var(--line)}
 /* Below <main>, which grows, so it sits at the bottom of the page however short the content. */
 .page-foot{width:100%;max-width:1280px;margin:0 auto;padding:16px clamp(16px,4vw,40px);line-height:1.45}
+.image-sources{padding-top:0;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.image-sources p{margin:0}
+.image-sources ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.image-sources a,.source-ref{color:inherit;overflow-wrap:anywhere}
+.image-sources li:target{color:var(--ink)}
 .feel-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
 .feel-head p{margin:4px 0 0}
 .feel-legend{display:flex;flex-wrap:wrap;gap:6px}
@@ -453,6 +485,83 @@ def _fact(r: FactResult) -> str:
     return "\n".join(parts)
 
 
+def _image_sources(orders: list[OrderedTest]) -> list[str]:
+    """Citations of the test images, unique, in the order they first appear."""
+    return list(dict.fromkeys(i.source for o in orders for i in o.images))
+
+
+def _linkify(text: str) -> str:
+    """Escaped text with its https:// addresses as links."""
+    return re.sub(
+        r"(https?://\S+)",
+        lambda m: f'<a href="{m.group(1)}" target="_blank" rel="noreferrer">{m.group(1)}</a>',
+        escape(text),
+    )
+
+
+def _sources_footer(sources: list[str]) -> str:
+    """'Image sources' at the bottom of the page: the citations and the dataset credit."""
+    if not sources:
+        return ""
+    items = "".join(f'<li id="source-{n}">{_linkify(s)}</li>' for n, s in enumerate(sources, 1))
+    return (
+        '<footer class="image-sources page-foot"><p class="eyebrow">Image sources</p>'
+        f"<ol>{items}</ol><p>Images from the MultiCaRe dataset (de-identified PubMed Central "
+        'case reports), <a href="https://doi.org/10.5281/zenodo.10079369" target="_blank" '
+        'rel="noreferrer">doi:10.5281/zenodo.10079369</a>. They show other patients, chosen to '
+        "match this case.</p></footer>"
+    )
+
+
+def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
+    """Tests ordered during the talk (with their results), then key tests never ordered."""
+    sources = _image_sources(orders)
+    if not orders and not keys:
+        return ""
+    key_ids = {k.id for k in keys}
+    rows = []
+    for o in orders:
+        key = o.id in key_ids
+        badge = '<span class="badge badge-key">Key test</span>' if key else ""
+        imgs = "".join(
+            f'<figure><img src="{escape(i.url)}" alt="{escape(i.caption or o.name)}" loading="lazy">'
+            f"<figcaption>{escape(i.caption or '')} "
+            f'<a class="source-ref" href="#source-{sources.index(i.source) + 1}">'
+            f"[{sources.index(i.source) + 1}]</a></figcaption></figure>"
+            for i in o.images
+        )
+        rows.append(
+            f'<li class="test {"is-key" if key else "is-other"}"><details class="fx">'
+            f'<summary class="test-top"><span class="fact-icon">{_CHECK}</span>'
+            f'<span class="test-name">{escape(o.name)}</span>{badge}'
+            f'<span class="muted small">turn {o.turn}</span>{_chev(18)}</summary>'
+            f'<div class="test-more"><p class="test-result">{escape(o.result)}</p>'
+            + (f'<div class="test-imgs">{imgs}</div>' if imgs else "")
+            + "</div></details></li>"
+        )
+    for k in keys:
+        if k.turn is None:
+            rows.append(
+                f'<li class="test is-missed"><div class="test-top"><span class="fact-icon">{_CROSS}</span>'
+                f'<span class="test-name">{escape(k.name)}</span>'
+                '<span class="chip chip-red">Key test not ordered</span></div></li>'
+            )
+    done = sum(k.turn is not None for k in keys)
+    count = (
+        f'<span class="muted small">{done} of {len(keys)} key tests ordered</span>' if keys else ""
+    )
+    body = (
+        f'<ul class="fact-list tests">{"".join(rows)}</ul>'
+        if rows
+        else '<p class="muted small tests-none">No tests ordered.</p>'
+    )
+    return (
+        '<section class="card panel fold" aria-labelledby="h-tests"><details class="fx" open>'
+        f'<summary>{_chev(20)}<h2 id="h-tests" class="title-sm">Tests</h2>{count}</summary>'
+        f"{body}</details></section>"
+    )
+
+
 def _score_ring(segs: list[RingSegment]) -> str:
     """Donut of equal slices, one per dimension; each slice fills to its score."""
     if not segs:
@@ -524,6 +633,8 @@ def render_dashboard(report: DebriefReport) -> str:
             f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></summary>'
             f'<ul class="fact-list">{items}</ul></details></section>'
         )
+    if tests := _tests_panel(report.orders, report.key_tests):
+        panels.append(tests)
     if report.learning_objectives:
         items = "".join(f"<li>{escape(x)}</li>" for x in report.learning_objectives)
         panels.append(
@@ -572,7 +683,8 @@ def render_dashboard(report: DebriefReport) -> str:
 </main>
 <p class="footnote page-foot">Judged by {escape(report.model)}. Counts come from the case's importance
 labels; quotes marked ⚠ could not be matched to the transcript. Session
-{escape(report.session_id)}.</p>"""
+{escape(report.session_id)}.</p>
+{_sources_footer(_image_sources(report.orders))}"""
     return _page("Session debrief", body)
 
 

@@ -1,0 +1,219 @@
+{
+  "_comment": "Tests a doctor can order during any consultation (MVP set). A case gives its own results in instructor_only.investigations (by id); a test it doesn't list comes back with `normal`, so every test here must be normal for each case that doesn't list it. Keep the list the same for every case, so it gives nothing away.",
+  "tests": [
+    {
+      "id": "obs",
+      "name": "Vital signs",
+      "kind": "bedside",
+      "aliases": [
+        "observations",
+        "obs",
+        "vitals",
+        "blood pressure",
+        "pulse",
+        "heart rate",
+        "oxygen saturation",
+        "sats",
+        "temperature",
+        "respiratory rate"
+      ],
+      "normal": "Within normal limits."
+    },
+    {
+      "id": "exam",
+      "name": "Physical examination",
+      "kind": "bedside",
+      "aliases": [
+        "examination",
+        "examine",
+        "exam",
+        "physical exam"
+      ],
+      "normal": "No abnormality detected."
+    },
+    {
+      "id": "fbc",
+      "name": "Full blood count",
+      "kind": "lab",
+      "aliases": [
+        "FBC",
+        "CBC",
+        "complete blood count",
+        "blood count",
+        "haemoglobin",
+        "hemoglobin"
+      ],
+      "normal": "Hb, white cells and platelets within normal limits."
+    },
+    {
+      "id": "ue",
+      "name": "Urea and electrolytes",
+      "kind": "lab",
+      "aliases": [
+        "U&E",
+        "U&Es",
+        "renal function",
+        "kidney function",
+        "electrolytes",
+        "sodium",
+        "potassium",
+        "creatinine",
+        "eGFR"
+      ],
+      "normal": "Sodium, potassium, urea and creatinine within normal limits."
+    },
+    {
+      "id": "lft",
+      "name": "Liver function tests",
+      "kind": "lab",
+      "aliases": [
+        "LFT",
+        "LFTs",
+        "liver tests",
+        "bilirubin",
+        "ALT",
+        "ALP"
+      ],
+      "normal": "Bilirubin, ALT, ALP and albumin within normal limits."
+    },
+    {
+      "id": "crp",
+      "name": "CRP",
+      "kind": "lab",
+      "aliases": [
+        "C-reactive protein",
+        "inflammatory markers"
+      ],
+      "normal": "< 5 mg/L."
+    },
+    {
+      "id": "tft",
+      "name": "Thyroid function tests",
+      "kind": "lab",
+      "aliases": [
+        "TFT",
+        "TFTs",
+        "TSH",
+        "thyroid",
+        "free T4"
+      ],
+      "normal": "TSH and free T4 within normal limits."
+    },
+    {
+      "id": "ferritin",
+      "name": "Ferritin and iron studies",
+      "kind": "lab",
+      "aliases": [
+        "ferritin",
+        "iron studies",
+        "iron",
+        "transferrin"
+      ],
+      "normal": "Ferritin and transferrin saturation within normal limits."
+    },
+    {
+      "id": "coeliac_serology",
+      "name": "Coeliac serology (tTG-IgA, total IgA)",
+      "kind": "lab",
+      "aliases": [
+        "coeliac screen",
+        "celiac screen",
+        "tTG",
+        "anti-tTG",
+        "tissue transglutaminase",
+        "TTG IgA",
+        "coeliac antibodies",
+        "celiac antibodies",
+        "EMA"
+      ],
+      "normal": "tTG-IgA negative; total IgA normal."
+    },
+    {
+      "id": "bnp",
+      "name": "NT-proBNP",
+      "kind": "lab",
+      "aliases": [
+        "BNP",
+        "natriuretic peptide",
+        "pro-BNP"
+      ],
+      "normal": "Below the heart failure cut-off."
+    },
+    {
+      "id": "troponin",
+      "name": "Troponin",
+      "kind": "lab",
+      "aliases": [
+        "trop",
+        "high-sensitivity troponin",
+        "hs-troponin"
+      ],
+      "normal": "Below the 99th percentile."
+    },
+    {
+      "id": "ca19_9",
+      "name": "CA 19-9",
+      "kind": "lab",
+      "aliases": [
+        "CA19-9",
+        "tumour marker",
+        "tumor marker"
+      ],
+      "normal": "Within normal limits."
+    },
+    {
+      "id": "ecg",
+      "name": "12-lead ECG",
+      "kind": "ecg",
+      "aliases": [
+        "ECG",
+        "EKG",
+        "electrocardiogram",
+        "heart tracing"
+      ],
+      "normal": "Sinus rhythm, normal axis, no acute ST changes."
+    },
+    {
+      "id": "cxr",
+      "name": "Chest X-ray",
+      "kind": "imaging",
+      "aliases": [
+        "CXR",
+        "chest x ray",
+        "chest radiograph",
+        "x-ray of the chest"
+      ],
+      "normal": "No acute abnormality. Heart size normal, lungs clear."
+    },
+    {
+      "id": "ct_abdomen",
+      "name": "CT abdomen and pelvis",
+      "kind": "imaging",
+      "aliases": [
+        "CT abdomen",
+        "CT scan of the abdomen",
+        "CT pancreas"
+      ],
+      "normal": "No acute abnormality."
+    },
+    {
+      "id": "ct_chest",
+      "name": "CT chest",
+      "kind": "imaging",
+      "aliases": [
+        "CT thorax",
+        "CTPA"
+      ],
+      "normal": "No acute abnormality."
+    },
+    {
+      "id": "mrcp",
+      "name": "MRCP",
+      "kind": "imaging",
+      "aliases": [
+        "magnetic resonance cholangiopancreatography"
+      ],
+      "normal": "Normal biliary and pancreatic ducts."
+    }
+  ]
+}

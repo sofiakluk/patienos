@@ -34,6 +34,7 @@ class PatientSession:
     history: list[dict] = field(default_factory=list)  # stored transcript to resume from
     # Facts revealed so far: {"id", "asked"} (plain ids in older conversations).
     unlocked_facts: list = field(default_factory=list)
+    orders: list[dict] = field(default_factory=list)  # tests ordered so far (OrderedTest dumps)
 
 
 def build_session(
@@ -104,4 +105,5 @@ def session_from_body(settings: Settings, body: Any) -> PatientSession:
         conversation_id=conversation["id"],
         history=conversation["messages"],
         unlocked_facts=conversation.get("facts", []),
+        orders=conversation.get("orders", []),
     )
