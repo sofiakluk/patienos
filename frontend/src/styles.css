@@ -238,6 +238,12 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
 .image-sources a { color: inherit; overflow-wrap: anywhere; }
 .image-sources li:target { color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .result { animation: none; } }
+/* Scrolls inside the card, so a long fact list never pushes the tests panel off the page. */
+.factmap-body {
+  display: flex; flex-direction: column; gap: 16px; padding-right: 4px;
+  max-height: min(360px, 40vh); overflow-y: auto; overscroll-behavior: contain;
+}
+.factmap-body:focus-visible { outline-offset: 4px; }
 .factmap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 14px; }
 .fact-group { display: flex; flex-direction: column; gap: 6px; }
 .fact-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

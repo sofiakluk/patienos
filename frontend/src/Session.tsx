@@ -389,27 +389,29 @@ function FactMapPanel({ unlocked, newIds }: { unlocked: Fact[]; newIds: string[]
       {groups.length === 0 ? (
         <p className="muted small">Facts appear here as the patient tells you them.</p>
       ) : (
-        groups.map(([category, facts]) => (
-          <div key={category} className="fact-group">
-            <h3 className="eyebrow">{category}</h3>
-            <ul>
-              {facts.map((f) => (
-                <li
-                  key={f.id}
-                  className={`fact${newIds.includes(f.id) ? " is-new" : ""}${f.asked ? "" : " is-volunteered"}`}
-                  title={f.asked ? undefined : "The patient said this without being asked for it"}
-                >
-                  <span className="fact-icon">
-                    <CheckCircleIcon />
-                  </span>
-                  <span className="fact-text">{f.text}</span>
-                  {!f.asked && <span className="badge badge-muted">Unprompted</span>}
-                  {newIds.includes(f.id) && <span className="badge">New</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))
+        <div className="factmap-body" tabIndex={0} aria-label="Facts found so far">
+          {groups.map(([category, facts]) => (
+            <div key={category} className="fact-group">
+              <h3 className="eyebrow">{category}</h3>
+              <ul>
+                {facts.map((f) => (
+                  <li
+                    key={f.id}
+                    className={`fact${newIds.includes(f.id) ? " is-new" : ""}${f.asked ? "" : " is-volunteered"}`}
+                    title={f.asked ? undefined : "The patient said this without being asked for it"}
+                  >
+                    <span className="fact-icon">
+                      <CheckCircleIcon />
+                    </span>
+                    <span className="fact-text">{f.text}</span>
+                    {!f.asked && <span className="badge badge-muted">Unprompted</span>}
+                    {newIds.includes(f.id) && <span className="badge">New</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
     </aside>
   );
