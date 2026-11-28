@@ -8,6 +8,9 @@ behaviour and prompt wording without STT/TTS in the loop.
 
 Commands: /prompt (print system prompt), /reset, /quit
 
+On /quit (or Ctrl-D) the transcript is graded and the debrief dashboard opens
+in the browser (see patienos.debrief).
+
 With Langfuse configured, each run is one `conversation` trace (same session
 attributes as the voice bot) with a `turn` span per exchange.
 """
@@ -19,6 +22,7 @@ import asyncio
 import json
 import sys
 import uuid
+import webbrowser
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -26,6 +30,7 @@ from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 
 from patienos.config import get_settings
+from patienos.debrief import run_debrief
 from patienos.llm import create_llm_service
 from patienos.session import build_session
 from patienos.tracing import init_tracing, session_attributes
@@ -56,14 +61,36 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
         ),
     ):
         try:
-            await _repl(llm, session, tracer, settings.llm_model, session_id)
+            context = await _repl(llm, session, tracer, settings.llm_model, session_id)
         finally:
             if tracing:
                 # The batch exporter would drop unsent spans when the process exits.
                 trace.get_tracer_provider().force_flush()
 
+    if settings.debrief_enabled:
+        print("Grading the consultation...")
+        try:
+            report = await run_debrief(
+                settings,
+                session.case,
+                context.get_messages(),
+                session_id=session_id,
+                personality_id=session.personality.personality_id,
+            )
+        except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
+            print(f"(debrief failed: {e})")
+            return
+        if report:
+            o = report.overall
+            per = ", ".join(
+                f"{t.uncovered}/{t.total} {imp.value}" for imp, t in report.by_importance.items()
+            )
+            path = settings.debriefs_dir / f"{session_id}.html"
+            print(f"Hidden patient facts uncovered: {o.uncovered}/{o.total} ({per})\n{path}")
+            webbrowser.open(path.as_uri())
 
-async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
+
+async def _repl(llm, session, tracer, model: str, session_id: str) -> LLMContext:
     context = LLMContext()
     turn = 0
     while True:
@@ -112,6 +139,7 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
             span.set_attribute("langfuse.observation.output", reply)
         context.add_message({"role": "assistant", "content": reply})
         print(f"patient> {reply}\n")
+    return context
 
 
 def main() -> None:

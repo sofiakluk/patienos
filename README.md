@@ -73,7 +73,9 @@ conversation is grouped together.
 `data/` holds patient cases and personalities (JSON), `src/patienos/` the code,
 and `src/patienos/prompts/` all prompt text (Jinja). Every source file, with its
 purpose, guarantees (and the test that enforces each one) and limitations, is
-described in [`docs/source-files.md`](docs/source-files.md).
+described in [`docs/source-files.md`](docs/source-files.md). Post-call grading
+lives in `src/patienos/debrief.py` (hidden facts uncovered, with quotes) and
+`src/patienos/dashboard.py` (debrief report → self-contained HTML dashboard).
 
 ## How hidden facts reach the LLM
 
@@ -100,6 +102,26 @@ Why this approach for the MVP:
 
 Trade-off: the model *could* still volunteer a hidden fact, because it can see it.
 The alternatives below shrink that risk at a latency cost.
+
+## Post-call debrief
+
+When a call ends (the voice client hangs up, or `/quit` in `patienos-chat`),
+`src/patienos/debrief.py` grades the transcript:
+
+1. **One LLM call** (`DEBRIEF_MODEL`, default Claude Opus 5.5, structured
+   output) gets the hidden facts and the numbered transcript. For each fact it
+   returns `uncovered`, the doctor question and patient answer as verbatim
+   quotes with turn numbers, and a one-line rationale. It never sees
+   `importance`, so it can't go easier on critical facts.
+2. **Scoring in Python:** totals per importance (critical / relevant /
+   background) come from the case file. Each quote is checked against the
+   transcript, and one that can't be found is flagged ⚠ in the dashboard.
+3. `debriefs/<session_id>.json` and `.html` are written. The voice server
+   serves them at `/debrief` (list) and `/debrief/<session_id>`. The text chat
+   opens the HTML in the browser.
+
+`DEBRIEF_PROVIDER=claude-cli` runs the grading on the logged-in `claude` CLI
+(it defaults to `LLM_PROVIDER`). Set `DEBRIEF_ENABLED=false` to turn it off.
 
 ## LLM settings (Claude Sonnet 5.5)
 

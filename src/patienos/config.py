@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     default_personality: str = "chatty"
     conversations_db: Path = PROJECT_ROOT / "var" / "conversations.db"  # SQLite, created on use
 
+    # --- Post-call debrief (see patienos.debrief) ---
+    # Runs after the call, so it can use a stronger model than the live patient.
+    debrief_enabled: bool = True
+    debrief_provider: str | None = None  # anthropic | claude-cli; empty = LLM_PROVIDER
+    debrief_model: str = "claude-opus-5-5"
+    debrief_effort: str = "medium"
+    debriefs_dir: Path = PROJECT_ROOT / "debriefs"
+
     # --- Tracing (Langfuse via OpenTelemetry) ---
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None

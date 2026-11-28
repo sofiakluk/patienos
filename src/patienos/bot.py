@@ -38,6 +38,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from patienos.config import Settings, get_settings
+from patienos.debrief import run_debrief
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
@@ -165,6 +166,21 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         await runner.run()
     finally:
         save()  # also keeps a doctor line the patient never got to answer
+
+    # The call is over: grade the transcript. Failures must not crash the runner.
+    if settings.debrief_enabled:
+        try:
+            report = await run_debrief(
+                settings,
+                session.case,
+                context.get_messages(),
+                session_id=session_id,
+                personality_id=session.personality.personality_id,
+            )
+            if report:
+                logger.info(f"Debrief ready: /debrief/{session_id}")
+        except Exception:  # noqa: BLE001
+            logger.exception(f"Session {session_id}: debrief failed")
 
 
 async def bot(runner_args: RunnerArguments):
