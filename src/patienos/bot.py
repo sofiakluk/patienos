@@ -46,6 +46,7 @@ from patienos.config import Settings, get_settings
 from patienos.debrief import run_debrief
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
+from patienos.safeguard import SafeguardProcessor, create_safeguard
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
@@ -189,17 +190,27 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         ),
     )
 
-    pipeline = Pipeline(
-        [
-            transport.input(),
-            stt,
-            user_aggregator,
-            llm,
-            tts,
-            transport.output(),
-            assistant_aggregator,
-        ]
+    # Safeguard processor runs in parallel, does not delay the patient reply
+    safeguard = create_safeguard(settings, session.case, session.personality, session_id)
+    safeguard_processor = (
+        SafeguardProcessor(safeguard, session_id) if safeguard else None
     )
+
+    pipeline_stages = [
+        transport.input(),
+        stt,
+        user_aggregator,
+    ]
+    if safeguard_processor:
+        pipeline_stages.append(safeguard_processor)
+    pipeline_stages.extend([
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ])
+
+    pipeline = Pipeline(pipeline_stages)
 
     worker = PipelineWorker(
         pipeline,
