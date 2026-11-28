@@ -5,6 +5,7 @@ and an in-memory span exporter.
 """
 
 import asyncio
+import json
 
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
@@ -73,5 +74,9 @@ async def test_typed_turns_nest_under_one_conversation():
     assert {by_id[s.parent.span_id].context.span_id for s in llms} == {
         t.context.span_id for t in turns
     }
+    # Each call shows the system prompt and the dialogue so far.
+    second = json.loads(max(llms, key=lambda s: s.start_time).attributes["input"])
+    assert second[0] == {"role": "system", "content": "You are a patient."}
+    assert [m["role"] for m in second[1:]] == ["user", "assistant", "user"]
     assert conversation.attributes["langfuse.observation.type"] == "agent"
     assert all(t.attributes["langfuse.observation.type"] == "chain" for t in turns)

@@ -1268,6 +1268,7 @@ name = "patienos"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "jinja2" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "pipecat-ai", extra = ["anthropic", "deepgram", "runner", "tracing", "webrtc"] },
     { name = "pydantic" },
@@ -1283,6 +1284,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jinja2", specifier = ">=3.1.6" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.2" },
     { name = "pipecat-ai", extras = ["anthropic", "cartesia", "deepgram", "runner", "silero", "tracing", "webrtc"], specifier = ">=1.17.0" },
     { name = "pydantic", specifier = ">=2.14.4" },

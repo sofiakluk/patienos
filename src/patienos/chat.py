@@ -94,7 +94,10 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
                 "llm",
                 attributes={
                     "gen_ai.request.model": model,
-                    "langfuse.observation.input": json.dumps(context.get_messages()),
+                    # System prompt + dialogue, as in the voice bot's llm spans.
+                    "langfuse.observation.input": json.dumps(
+                        llm.get_llm_adapter().get_messages_for_logging(context)
+                    ),
                 },
             ) as span,
         ):

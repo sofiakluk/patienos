@@ -45,7 +45,18 @@ def create_llm_service(settings: Settings, system_prompt: str) -> LLMService:
             f"Unknown LLM provider {settings.llm_provider!r}. "
             f"Available: {available_providers()}"
         ) from None
-    return factory(settings, system_prompt)
+    llm = factory(settings, system_prompt)
+
+    # The traced `llm` input is built from this; Pipecat leaves out the system
+    # prompt (it lives in the service settings), so each Langfuse call would show
+    # only the dialogue. Prepend it so every call shows the full request.
+    adapter = llm.get_llm_adapter()
+    dialogue = adapter.get_messages_for_logging
+    adapter.get_messages_for_logging = lambda context: [
+        {"role": "system", "content": system_prompt},
+        *dialogue(context),
+    ]
+    return llm
 
 
 def _anthropic_settings(settings: Settings, system_prompt: str):
