@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     # set LLM_BASE_URL to the real provider (or empty for api.openai.com) later.
     llm_base_url: str | None = "https://api.anthropic.com/v1/"
     llm_api_key: str | None = None
+    # Feelings (patienos.feelings): small fast model that appraises each doctor turn.
+    # Empty = same model as the patient. FEELINGS=false turns the whole layer off.
+    feelings: bool = True
+    appraisal_model: str | None = None
 
     # --- Speech ---
     deepgram_api_key: str | None = None

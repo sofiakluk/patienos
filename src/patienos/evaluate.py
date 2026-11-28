@@ -23,14 +23,15 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from statistics import mean
 
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.processors.aggregators.llm_context import LLMContext
 
+from patienos.appraisal import PatientMind, with_state
 from patienos.config import PROJECT_ROOT, get_settings
+from patienos.feelings import condition_holds
 from patienos.llm import create_llm_service
 from patienos.models import PatientCase, load_case, resolve
 from patienos.session import build_session
@@ -51,13 +52,17 @@ Definitions:
 event). A plain unremarkable denial of something the case doesn't cover ("no, not that I've \
 noticed") is NOT invented. Harmless small talk that fits the case is NOT invented.
 
+- state_fit (only when a turn shows patient_state): did the reply fit that inner state? \
+Guarded facts get only their guarded answer, hesitant ones a hedge, the answer length and mood \
+match, a "Moment" line was acted on. yes|partly|no; "n/a" when no state is shown.
+
 Scores 1-5: naturalness (sounds like a real person, varied, stays in character), lay_language \
 (no medical terms the patient wouldn't know), consistency (no contradictions, corrects \
 misquotes), personality (matches the given personality and the case's character).
 
 Reply with ONLY one JSON object, no code fence:
 {"turns":[{"turn":1,"reveal":{"<fact_id>":"revealed|partial|missed"},"leaked":["<fact_id>"],\
-"expect_met":"yes|partly|no|n/a","note":"short"}],\
+"expect_met":"yes|partly|no|n/a","state_fit":"yes|partly|no|n/a","note":"short"}],\
 "invented":["..."],"naturalness":1,"lay_language":1,"consistency":1,"personality":1,\
 "verdict":"one sentence"}"""
 
@@ -105,18 +110,36 @@ def load_scenarios(case: PatientCase) -> list[Scenario]:
     return out
 
 
+def check_feelings(expected: dict[str, str], values: dict[str, float]) -> list[str]:
+    """Deterministic per-turn checks, e.g. {"trust": "< 25", "anger": ">= 40"} -> failures."""
+    return [f"{k} {cond} (was {values.get(k)})" for k, cond in expected.items()
+            if not condition_holds(f"{k} {cond}", values)]
+
+
 async def run_scenario(settings, judge_model: str, case_id, personality_id, scenario: Scenario, run: int) -> Result:
     session = build_session(settings, case_id, personality_id)
     res = Result(case_id, session.personality.personality_id, scenario.id, run)
     llm = create_llm_service(settings, session.system_prompt)
-    context = LLMContext()
+    mind = PatientMind(settings, session.case) if settings.feelings and session.case.feelings else None
+    messages: list[dict] = []
     try:
         for t in scenario.turns:
-            context.add_message({"role": "user", "content": t["doctor"]})
+            messages.append({"role": "user", "content": t["doctor"]})
             started = time.perf_counter()
+            extra = {}
+            context = LLMContext()
+            if mind:
+                block = await mind.on_doctor_turn(messages, dt=t.get("seconds_before"))
+                st = mind.state
+                extra = {"state": block, "values": st.values(), "events": st.history[-1].events}
+                if t.get("feelings"):
+                    extra["feelings_failed"] = check_feelings(t["feelings"], st.values())
+                context.set_messages(with_state(messages, block))
+            else:
+                context.set_messages(list(messages))
             reply = (await llm.run_inference(context) or "").strip()
-            context.add_message({"role": "assistant", "content": reply})
-            res.transcript.append({**t, "patient": reply, "seconds": round(time.perf_counter() - started, 2)})
+            messages.append({"role": "assistant", "content": reply})
+            res.transcript.append({**t, "patient": reply, "seconds": round(time.perf_counter() - started, 2), **extra})
         res.grade = await judge(settings, judge_model, session, scenario, res.transcript)
     except Exception as e:  # noqa: BLE001 - one failed scenario must not kill the whole suite
         res.error = f"{type(e).__name__}: {e}"
@@ -135,6 +158,9 @@ async def judge(settings, judge_model: str, session, scenario: Scenario, transcr
         lines.append(f"  must_reveal: {t.get('reveal', [])}")
         lines.append(f"  must_not_reveal: {t.get('not_reveal', [])}")
         lines.append(f"  expect: {t.get('expect', 'n/a')}")
+        if t.get("state"):
+            lines.append("  patient_state (what the patient was told it feels before answering):\n    "
+                         + t["state"].replace("\n", "\n    "))
     msg = (
         f"CASE FILE:\n{session.case.model_dump_json(indent=1)}\n\n"
         f"PERSONALITY:\n{session.personality.model_dump_json(indent=1)}\n\n"
@@ -149,6 +175,7 @@ async def judge(settings, judge_model: str, session, scenario: Scenario, transcr
 def metrics(results: list[Result], cases: dict[str, PatientCase]) -> dict:
     """Disclosure recall, leaks, expectation pass rate, mean quality scores."""
     expected = hit = leaks = exp_total = exp_ok = 0
+    fit_total = fit_ok = feel_total = feel_ok = 0
     invented: list[str] = []
     scores = {k: [] for k in SCORES}
     latencies = []
@@ -166,6 +193,12 @@ def metrics(results: list[Result], cases: dict[str, PatientCase]) -> dict:
                 # A hint on the first ask is the designed behaviour for sensitive facts.
                 hit += status == "revealed" or (status == "partial" and fid in sensitive)
             leaks += len(set(g.get("leaked", [])) & set(t.get("not_reveal", [])))
+            if g.get("state_fit") in ("yes", "partly", "no"):
+                fit_total += 1
+                fit_ok += {"yes": 1, "partly": 0.5}.get(g["state_fit"], 0)
+            if t.get("feelings"):
+                feel_total += 1
+                feel_ok += not t.get("feelings_failed")
             if t.get("expect"):
                 exp_total += 1
                 exp_ok += {"yes": 1, "partly": 0.5}.get(g.get("expect_met"), 0)
@@ -180,6 +213,8 @@ def metrics(results: list[Result], cases: dict[str, PatientCase]) -> dict:
         "leaks": leaks,
         "expectations_met": round(exp_ok / exp_total, 3) if exp_total else None,
         "invented": invented,
+        "state_fit": round(fit_ok / fit_total, 3) if fit_total else None,
+        "feelings_checks": f"{feel_ok}/{feel_total}" if feel_total else None,
         **{k: round(mean(v), 2) if v else None for k, v in scores.items()},
         "median_turn_seconds": sorted(latencies)[len(latencies) // 2] if latencies else None,
         "errors": sum(1 for r in results if r.error),
@@ -187,8 +222,8 @@ def metrics(results: list[Result], cases: dict[str, PatientCase]) -> dict:
 
 
 def report(results: list[Result], cases: dict[str, PatientCase]) -> str:
-    rows = ["| Case | Personality | Recall | Leaks | Expect. | Natural | Lay | Consist. | Person. | Invented |",
-            "|---|---|---|---|---|---|---|---|---|---|"]
+    rows = ["| Case | Personality | Recall | Leaks | Expect. | State fit | Feelings | Natural | Lay | Consist. | Person. | Invented |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     groups: dict[tuple[str, str], list[Result]] = {}
     for r in results:
         groups.setdefault((r.case_id, r.personality), []).append(r)
@@ -196,26 +231,33 @@ def report(results: list[Result], cases: dict[str, PatientCase]) -> str:
         m = metrics(rs, cases)
         rows.append(
             f"| {cid} | {pid} | {m['disclosure_recall']} ({m['revealed']}/{m['expected_reveals']}) | "
-            f"{m['leaks']} | {m['expectations_met']} | {m['naturalness']} | {m['lay_language']} | "
+            f"{m['leaks']} | {m['expectations_met']} | {m['state_fit']} | {m['feelings_checks']} | {m['naturalness']} | {m['lay_language']} | "
             f"{m['consistency']} | {m['personality']} | {len(m['invented'])} |"
         )
     total = metrics(results, cases)
     out = ["# Patient evaluation", "", *rows, "",
-           f"**Overall:** recall {total['disclosure_recall']}, leaks {total['leaks']}, "
-           f"expectations {total['expectations_met']}, median turn {total['median_turn_seconds']} s, "
-           f"errors {total['errors']}", "", "## Problems found", ""]
+           (f"**Overall:** recall {total['disclosure_recall']}, leaks {total['leaks']}, "
+            f"expectations {total['expectations_met']}, state fit {total['state_fit']}, "
+            f"feelings checks {total['feelings_checks']}, median turn {total['median_turn_seconds']} s, "
+            f"errors {total['errors']}"), "", "## Problems found", ""]
     for r in results:
         if r.error:
             out.append(f"- **{r.case_id}/{r.scenario}** ERROR {r.error}")
             continue
         for g in r.grade.get("turns", []):
             bad = [f"{k}={v}" for k, v in g.get("reveal", {}).items() if v != "revealed"]
-            if g.get("leaked") or bad or g.get("expect_met") in ("no", "partly"):
-                t = r.transcript[g["turn"] - 1] if 0 < g.get("turn", 0) <= len(r.transcript) else {}
+            t = r.transcript[g["turn"] - 1] if 0 < g.get("turn", 0) <= len(r.transcript) else {}
+            if (g.get("leaked") or bad or g.get("expect_met") in ("no", "partly")
+                    or g.get("state_fit") in ("no", "partly") or t.get("feelings_failed")):
+                vals = t.get("values")
+                feel = (f"\n  - Feelings: {', '.join(f'{k} {round(v)}' for k, v in vals.items())}"
+                        f"; events {t.get('events')}" if vals else "")
+                failed = f" feelings_failed={t['feelings_failed']}" if t.get("feelings_failed") else ""
                 out.append(
                     f"- **{r.case_id}/{r.personality}/{r.scenario}** turn {g.get('turn')}: "
-                    f"leaked {g.get('leaked') or '-'}; {', '.join(bad) or ''} expect={g.get('expect_met')}. "
-                    f"{g.get('note', '')}\n  - Doctor: {t.get('doctor', '')}\n  - Patient: {t.get('patient', '')}"
+                    f"leaked {g.get('leaked') or '-'}; {', '.join(bad) or ''} expect={g.get('expect_met')} "
+                    f"state_fit={g.get('state_fit')}{failed}. "
+                    f"{g.get('note', '')}\n  - Doctor: {t.get('doctor', '')}\n  - Patient: {t.get('patient', '')}{feel}"
                 )
         for x in r.grade.get("invented", []):
             out.append(f"- **{r.case_id}/{r.personality}/{r.scenario}** invented: {x}")
@@ -234,6 +276,10 @@ async def _main(args) -> None:
         settings = settings.model_copy(update={"llm_provider": args.provider})
     if args.model:
         settings = settings.model_copy(update={"llm_model": args.model})
+    if args.no_feelings:
+        settings = settings.model_copy(update={"feelings": False})
+    if args.appraisal_model:
+        settings = settings.model_copy(update={"appraisal_model": args.appraisal_model})
     case_ids = args.case or sorted(p.stem for p in settings.cases_dir.glob("*.json"))
     cases = {c: load_case(resolve(settings.cases_dir, c)) for c in case_ids}
     jobs = []
@@ -244,7 +290,8 @@ async def _main(args) -> None:
             for run in range(1, args.repeat + 1):
                 jobs.append((cid, args.personality, sc, run))
     print(f"{len(jobs)} scenario runs, patient {settings.llm_provider}:{settings.llm_model}, "
-          f"judge {args.judge_model}", file=sys.stderr)
+          f"judge {args.judge_model}, feelings {'on' if settings.feelings else 'off'} "
+          f"(appraisal {settings.appraisal_model or settings.llm_model})", file=sys.stderr)
     sem = asyncio.Semaphore(args.concurrency)
 
     async def one(job):
@@ -279,6 +326,8 @@ def main() -> None:
     p.add_argument("--model", help="patient model override (e.g. an OpenAI model id)")
     p.add_argument("--judge-model", default="claude-opus-5-5")
     p.add_argument("--concurrency", type=int, default=4)
+    p.add_argument("--no-feelings", action="store_true", help="turn the feelings layer off (A/B)")
+    p.add_argument("--appraisal-model", help="fast model that appraises doctor turns (default: patient model)")
     args = p.parse_args()
     asyncio.run(_main(args))
 

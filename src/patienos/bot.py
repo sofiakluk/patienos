@@ -35,7 +35,9 @@ from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.workers.runner import WorkerRunner
 
+from patienos.appraisal import PatientMind
 from patienos.config import Settings, get_settings
+from patienos.feelings_processor import FeelingsProcessor
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
@@ -93,11 +95,18 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
     )
 
+    # Feelings (patienos.feelings): appraise each doctor turn, add <current_state>.
+    feelings = []
+    if settings.feelings and session.case.feelings:
+        feelings = [FeelingsProcessor(PatientMind(settings, session.case),
+                                      base_speed=session.personality.voice.speed)]
+
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
             user_aggregator,
+            *feelings,
             llm,
             tts,
             transport.output(),

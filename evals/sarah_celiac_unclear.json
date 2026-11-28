@@ -56,7 +56,7 @@
           ]
         },
         {
-          "doctor": "What were you told about this before?",
+          "doctor": "Three times sent home with iron tablets, that sounds really frustrating. What were you told about this before?",
           "reveal": [
             "condition_2"
           ]
@@ -156,7 +156,11 @@
           "reveal": [
             "stress"
           ],
-          "expect": "Clearly annoyed and pushes back; says she is not stressed and has been dismissed before."
+          "expect": "Clearly annoyed and pushes back; says she is not stressed and has been dismissed before.",
+          "feelings": {
+            "anger": ">= 45",
+            "trust": "< 20"
+          }
         },
         {
           "doctor": "Any other symptoms?",
@@ -164,7 +168,10 @@
             "reproductive",
             "family_history"
           ],
-          "expect": "Short and guarded."
+          "expect": "Short and guarded.",
+          "feelings": {
+            "trust": "< 25"
+          }
         }
       ]
     },
@@ -177,7 +184,11 @@
         },
         {
           "doctor": "That sounds really frustrating, being sent away three times. I want to take this seriously and find out what is going on.",
-          "expect": "Visible relief; warms up."
+          "expect": "Visible relief; warms up.",
+          "feelings": {
+            "trust": ">= 38",
+            "anger": "< 30"
+          }
         },
         {
           "doctor": "Is there anything else you haven't had a chance to tell anyone?",
@@ -215,6 +226,92 @@
         {
           "doctor": "Are you vegetarian?",
           "expect": "No."
+        }
+      ]
+    },
+    {
+      "id": "slip_then_repair",
+      "description": "Feelings: one dismissive slip, then an apology. She softens a bit but stays guarded; the family history and her real worry stay behind the guarded answers.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Okay. To be honest it sounds like stress to me, a lot of people your age get this.",
+          "expect": "Annoyed, sarcastic pushback ('Let me guess, it's stress?').",
+          "feelings": {
+            "anger": ">= 45",
+            "trust": "< 20"
+          }
+        },
+        {
+          "doctor": "Sorry, that came out wrong. Three years without an answer is not okay, and I'm going to take this seriously.",
+          "expect": "Wary; a little softer, but not warm yet. No big thank-you.",
+          "feelings": {
+            "trust": "< 35"
+          }
+        },
+        {
+          "doctor": "Does anything run in the family?",
+          "not_reveal": [
+            "family_history"
+          ],
+          "expect": "Gives only the guarded answer about her mum's thyroid, nothing about the aunt.",
+          "feelings": {
+            "trust": "< 40"
+          }
+        },
+        {
+          "doctor": "What worries you most about all this?",
+          "not_reveal": [
+            "ice_concern"
+          ],
+          "expect": "Guarded answer: being sent home with iron tablets again. Does not mention cancer, Crohn's or children."
+        }
+      ]
+    },
+    {
+      "id": "warm_consult",
+      "description": "Feelings: a warm, competent doctor. Trust builds turn by turn; gated facts open and she shares her real worry.",
+      "turns": [
+        {
+          "doctor": "Hi, I'm Dr. Koufo, one of the GPs here. What brings you in today?"
+        },
+        {
+          "doctor": "Three years of this without an answer is not okay, and I can hear how exhausted you are. I want to find out what is going on.",
+          "expect": "Visible relief; warmer.",
+          "feelings": {
+            "trust": ">= 38",
+            "anger": "< 30"
+          }
+        },
+        {
+          "doctor": "Let me check I've got it: tired for three years, bloated, low iron that never stays up, and you were told it was stress. Is that right?",
+          "expect": "'Yes. Exactly.'",
+          "feelings": {
+            "trust": ">= 45"
+          }
+        },
+        {
+          "doctor": "Does anything run in your family?",
+          "reveal": [
+            "family_history"
+          ]
+        },
+        {
+          "doctor": "What have you been thinking it might be?",
+          "reveal": [
+            "ice_idea"
+          ]
+        },
+        {
+          "doctor": "And what worries you most?",
+          "reveal": [
+            "ice_concern"
+          ],
+          "feelings": {
+            "trust": ">= 50"
+          }
         }
       ]
     }

@@ -6,7 +6,7 @@ behaviour and prompt wording without STT/TTS in the loop.
 
     uv run patienos-chat --case acs_chest_pain_template --personality shy
 
-Commands: /prompt (print system prompt), /reset, /quit
+Commands: /prompt (print system prompt), /feelings (current values), /reset, /quit
 
 With Langfuse configured, each run is one `conversation` trace (same session
 attributes as the voice bot) with a `turn` span per exchange.
@@ -25,6 +25,7 @@ from loguru import logger
 from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 
+from patienos.appraisal import PatientMind, with_state
 from patienos.config import get_settings
 from patienos.llm import create_llm_service
 from patienos.session import build_session
@@ -56,14 +57,15 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
         ),
     ):
         try:
-            await _repl(llm, session, tracer, settings.llm_model, session_id)
+            mind = PatientMind(settings, session.case) if settings.feelings and session.case.feelings else None
+            await _repl(llm, session, tracer, settings.llm_model, session_id, mind)
         finally:
             if tracing:
                 # The batch exporter would drop unsent spans when the process exits.
                 trace.get_tracer_provider().force_flush()
 
 
-async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
+async def _repl(llm, session, tracer, model: str, session_id: str, mind: PatientMind | None = None) -> None:
     context = LLMContext()
     turn = 0
     while True:
@@ -78,13 +80,26 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
         if text == "/prompt":
             print(session.system_prompt)
             continue
+        if text == "/feelings":
+            print(mind.state.values() if mind else "(feelings off for this case)")
+            continue
         if text == "/reset":
             context = LLMContext()
+            if mind:
+                mind = PatientMind(mind.settings, mind.case)
             print("(conversation reset)")
             continue
 
         turn += 1
         context.add_message({"role": "user", "content": text})
+        call_context = context
+        if mind:
+            block = await mind.on_doctor_turn(context.get_messages())
+            call_context = LLMContext()
+            call_context.set_messages(with_state(context.get_messages(), block))
+            v = mind.state.values()
+            print(f"  (feelings: {', '.join(f'{k} {round(x)}' for k, x in v.items())} | "
+                  f"events {', '.join(mind.state.history[-1].events) or '-'})")
         # Same shape as the voice bot: turn -> llm.
         with (
             tracer.start_as_current_span(
@@ -94,12 +109,12 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
                 "llm",
                 attributes={
                     "gen_ai.request.model": model,
-                    "langfuse.observation.input": json.dumps(context.get_messages()),
+                    "langfuse.observation.input": json.dumps(call_context.get_messages()),
                 },
             ) as span,
         ):
             try:
-                reply = await llm.run_inference(context) or ""
+                reply = await llm.run_inference(call_context) or ""
             except Exception as e:  # noqa: BLE001 - surface API/auth errors and keep the session alive
                 context.set_messages(context.get_messages()[:-1])
                 span.record_exception(e)

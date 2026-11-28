@@ -87,6 +87,83 @@ class HiddenFact(_Strict):
     )
     sensitivity: Sensitivity = Sensitivity.normal
     importance: Importance = Importance.relevant  # instructor-only
+    min_trust: int | None = Field(
+        default=None, ge=0, le=100,
+        description="Trust (0-100) needed before the full answer. Default: 40 for facts "
+        "with a guarded_answer (50 if also sensitive), else no trust gate.",
+    )
+    max_shame: int | None = Field(
+        default=None, ge=0, le=100,
+        description="Shame above this makes the patient hedge. Default: 55 for sensitive facts.",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Feelings (see patienos.feelings)
+# --------------------------------------------------------------------------- #
+
+FEELINGS = ("trust", "fear", "anger", "sadness", "shame", "confusion", "hope", "energy")
+
+
+def _check_feeling_keys(d: dict, where: str) -> None:
+    unknown = set(d) - set(FEELINGS)
+    if unknown:
+        raise ValueError(f"{where}: unknown feelings {sorted(unknown)}; use {FEELINGS}")
+
+
+class Band(_Strict):
+    """How a feeling shows from `at` upwards, in this patient's own way."""
+
+    at: float = Field(ge=0, le=100)
+    label: str | None = None
+    text: str
+
+
+class Trigger(_Strict):
+    """A case-specific event the appraiser looks for, e.g. Margaret hears 'hospital'."""
+
+    id: str
+    description: str
+    effect: dict[str, float]
+
+    @model_validator(mode="after")
+    def _keys(self) -> Trigger:
+        _check_feeling_keys(self.effect, f"trigger {self.id}")
+        return self
+
+
+class Moment(_Strict):
+    """Something the patient says once, the first time `when` becomes true."""
+
+    id: str
+    when: str = Field(description="e.g. 'trust >= 55 and fear < 70'")
+    say: str = Field(description="Roughly what to say or do, in the patient's voice.")
+    fact_id: str | None = Field(default=None, description="Hidden fact this moment volunteers.")
+
+
+class FeelingsConfig(_Strict):
+    """Per-case emotion parameters. Everything has a sensible default."""
+
+    start: dict[str, float] = {}
+    baseline: dict[str, float] = Field(default={}, description="Defaults to start.")
+    loss_aversion: float = Field(default=1.3, ge=0.5, le=3)
+    tau_s: dict[str, float] = Field(default={}, description="Seconds for a flash to fade.")
+    lasting: dict[str, float] = Field(default={}, description="Share of a change that stays (0-1).")
+    effects: dict[str, dict[str, float]] = Field(
+        default={}, description="Event -> feeling deltas; overrides the defaults per event."
+    )
+    triggers: list[Trigger] = []
+    bands: dict[str, list[Band]] = {}
+    moments: list[Moment] = []
+    walk_out_anger: float | None = 85
+
+    @model_validator(mode="after")
+    def _keys(self) -> FeelingsConfig:
+        for name in ("start", "baseline", "tau_s", "lasting", "bands"):
+            _check_feeling_keys(getattr(self, name), name)
+        for ev, eff in self.effects.items():
+            _check_feeling_keys(eff, f"effects.{ev}")
+        return self
 
 
 class InstructorOnly(_Strict):
@@ -130,6 +207,7 @@ class PatientCase(_Strict):
         default=[], description="How the patient reacts to what the doctor does (jargon, empathy, bad news...)."
     )
     never_says: list[str] = []
+    feelings: FeelingsConfig | None = None
     voice: CaseVoice = CaseVoice()
     instructor_only: InstructorOnly
 
@@ -141,6 +219,11 @@ class PatientCase(_Strict):
         dupes = {i for i in ids if ids.count(i) > 1}
         if dupes:
             raise ValueError(f"duplicate fact/symptom ids: {sorted(dupes)}")
+        if self.feelings:
+            known = {f.id for f in self.hidden_facts}
+            bad = {m.fact_id for m in self.feelings.moments if m.fact_id} - known
+            if bad:
+                raise ValueError(f"feelings.moments: unknown fact ids {sorted(bad)}")
         return self
 
 

@@ -63,6 +63,23 @@ Your personality changes HOW you speak: tone, length, hesitation. It never chang
 WHAT is true or WHEN a hidden fact may be revealed. If they ever conflict, \
 <disclosure_rules> win."""
 
+_FEELINGS_RULES = """\
+<feelings_rules>
+Before your turn you get a <current_state> block: how you feel right now and why, which \
+hidden facts are Guarded or Hesitant, and how long to answer. It is your inner state, \
+updated after every thing the doctor says.
+- Let it colour HOW you speak: tone, length, hesitation, what you dare to say. Show feelings \
+through words, never by naming levels.
+- Every answer carries one small spoken sign of your strongest feeling: a dry remark, a \
+hesitation ("...okay"), a clipped "Fine.", a softer "thank you, really". Short answers still \
+have a tone; never answer flatly like a form.
+- Guarded facts: if asked, give only their <guarded_answer>. Hesitant facts: hedge first. \
+Facts not listed follow <disclosure_rules> as usual.
+- A "Moment" line is something you do once, now. If it names a hidden fact, you may bring \
+that fact up yourself this one time.
+- Feelings never change WHAT is true. The newest <current_state> wins over older ones.
+</feelings_rules>"""
+
 _VOICE_RULES = """\
 <voice_output_rules>
 Your words are converted to speech and played to the doctor.
@@ -130,12 +147,18 @@ def _hidden(case: PatientCase) -> str:
         if f.say_as:
             parts.append(f"<say_as>{_x(f.say_as)}</say_as>")
         if f.guarded_answer:
-            # ponytail: rapport is judged by the LLM from the dialogue; no trust score yet.
-            parts.append(
-                "<guarded_answer>Until the doctor has built some rapport (introduced themselves, "
-                "shown empathy or explained why they ask), say only this instead: "
-                f"{_x(f.guarded_answer)}</guarded_answer>"
-            )
+            if case.feelings:
+                # Feelings on: code decides from trust (patienos.feelings) and says so per turn.
+                parts.append(
+                    "<guarded_answer>While <current_state> lists this fact as Guarded, say only "
+                    f"this instead: {_x(f.guarded_answer)}</guarded_answer>"
+                )
+            else:
+                parts.append(
+                    "<guarded_answer>Until the doctor has built some rapport (introduced themselves, "
+                    "shown empathy or explained why they ask), say only this instead: "
+                    f"{_x(f.guarded_answer)}</guarded_answer>"
+                )
         parts.append("</fact>")
     parts.append("</hidden_facts>")
     return "\n".join(parts)
@@ -176,6 +199,7 @@ def build_system_prompt(case: PatientCase, personality: Personality) -> str:
         *_optional_list("situational_behaviour", "How you react to what the doctor does", case.situational_behaviour),
         *_optional_list("never_say", "Things you never say", case.never_says),
         _DISCLOSURE_RULES,
+        *([_FEELINGS_RULES] if case.feelings else []),
         _personality(personality),
         _VOICE_RULES,
     ]

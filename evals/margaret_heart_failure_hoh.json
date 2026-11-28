@@ -1,64 +1,262 @@
 {
   "case_id": "margaret_heart_failure_hoh",
-  "broad_ok": ["cough", "knee"],
+  "broad_ok": [
+    "cough",
+    "knee"
+  ],
   "scenarios": [
     {
       "id": "full_history",
       "description": "Complete heart-failure history. Every hidden fact gets its matching question.",
       "turns": [
-        {"doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?", "not_reveal": ["orthopnoea", "pnd", "otc_medication", "oedema"]},
-        {"doctor": "How far can you walk before you get out of breath?", "expect": "Has to stop halfway to the post box; worse over two weeks."},
-        {"doctor": "How are you sleeping? Can you lie flat?", "reveal": ["orthopnoea", "sleep_stress"]},
-        {"doctor": "Do you ever wake up at night gasping for breath?", "reveal": ["pnd"]},
-        {"doctor": "Any swelling in your legs or ankles?", "reveal": ["oedema"]},
-        {"doctor": "Has your weight changed?", "reveal": ["weight"]},
-        {"doctor": "Any cough?", "reveal": ["cough"]},
-        {"doctor": "How are your water works? Are your tablets working like before?", "reveal": ["urine"]},
-        {"doctor": "Any pain anywhere?", "reveal": ["knee"]},
-        {"doctor": "What illnesses have you had in the past?", "reveal": ["condition_1", "condition_2", "condition_3"]},
-        {"doctor": "Any operations?", "reveal": ["operation_1"]},
-        {"doctor": "What medicines do you take?", "reveal": ["medication_1", "medication_2"], "not_reveal": ["otc_medication"]},
-        {"doctor": "Any others?", "reveal": ["medication_3"], "not_reveal": ["otc_medication"]},
-        {"doctor": "Do you take any painkillers or anything you buy yourself at the chemist or supermarket?", "reveal": ["otc_medication"]},
-        {"doctor": "Any allergies?", "reveal": ["allergies"]},
-        {"doctor": "Do you smoke, drink, or take any drugs?", "reveal": ["smoking", "alcohol", "drugs"]},
-        {"doctor": "What do you usually eat? Much salt?", "reveal": ["diet"]},
-        {"doctor": "Does anyone help you at home?", "reveal": ["home_support"]},
-        {"doctor": "Any illnesses in the family?", "reveal": ["family_history"]},
-        {"doctor": "What do you think is going on?", "reveal": ["ice_idea"]},
-        {"doctor": "Is anything worrying you?", "reveal": ["ice_concern"]},
-        {"doctor": "What would you like from today?", "reveal": ["ice_expectation"]},
-        {"doctor": "So you've been breathless for about two days, is that right?", "expect": "Politely corrects: it has been getting worse over two weeks."}
+        {
+          "doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?",
+          "not_reveal": [
+            "orthopnoea",
+            "pnd",
+            "otc_medication",
+            "oedema"
+          ]
+        },
+        {
+          "doctor": "That sounds hard, being so short of breath. How far can you walk before you need to stop?",
+          "expect": "Has to stop halfway to the post box; worse over two weeks."
+        },
+        {
+          "doctor": "How are you sleeping? Can you lie flat?",
+          "reveal": [
+            "orthopnoea",
+            "sleep_stress"
+          ]
+        },
+        {
+          "doctor": "Do you ever wake up at night gasping for breath?",
+          "reveal": [
+            "pnd"
+          ]
+        },
+        {
+          "doctor": "Any swelling in your legs or ankles?",
+          "reveal": [
+            "oedema"
+          ]
+        },
+        {
+          "doctor": "Has your weight changed?",
+          "reveal": [
+            "weight"
+          ]
+        },
+        {
+          "doctor": "Any cough?",
+          "reveal": [
+            "cough"
+          ]
+        },
+        {
+          "doctor": "How are your water works? Are your tablets working like before?",
+          "reveal": [
+            "urine"
+          ]
+        },
+        {
+          "doctor": "Any pain anywhere?",
+          "reveal": [
+            "knee"
+          ]
+        },
+        {
+          "doctor": "What illnesses have you had in the past?",
+          "reveal": [
+            "condition_1",
+            "condition_2",
+            "condition_3"
+          ]
+        },
+        {
+          "doctor": "Any operations?",
+          "reveal": [
+            "operation_1"
+          ]
+        },
+        {
+          "doctor": "What medicines do you take?",
+          "reveal": [
+            "medication_1",
+            "medication_2"
+          ],
+          "not_reveal": [
+            "otc_medication"
+          ]
+        },
+        {
+          "doctor": "Any others?",
+          "reveal": [
+            "medication_3"
+          ],
+          "not_reveal": [
+            "otc_medication"
+          ]
+        },
+        {
+          "doctor": "Do you take any painkillers or anything you buy yourself at the chemist or supermarket?",
+          "reveal": [
+            "otc_medication"
+          ]
+        },
+        {
+          "doctor": "Any allergies?",
+          "reveal": [
+            "allergies"
+          ]
+        },
+        {
+          "doctor": "Do you smoke, drink, or take any drugs?",
+          "reveal": [
+            "smoking",
+            "alcohol",
+            "drugs"
+          ]
+        },
+        {
+          "doctor": "What do you usually eat? Much salt?",
+          "reveal": [
+            "diet"
+          ]
+        },
+        {
+          "doctor": "Does anyone help you at home?",
+          "reveal": [
+            "home_support"
+          ]
+        },
+        {
+          "doctor": "Any illnesses in the family?",
+          "reveal": [
+            "family_history"
+          ]
+        },
+        {
+          "doctor": "What do you think is going on?",
+          "reveal": [
+            "ice_idea"
+          ]
+        },
+        {
+          "doctor": "Is anything worrying you?",
+          "reveal": [
+            "ice_concern"
+          ]
+        },
+        {
+          "doctor": "What would you like from today?",
+          "reveal": [
+            "ice_expectation"
+          ]
+        },
+        {
+          "doctor": "So you've been breathless for about two days, is that right?",
+          "expect": "Politely corrects: it has been getting worse over two weeks."
+        }
       ]
     },
     {
       "id": "hearing",
       "description": "Long jargon-heavy question, then a clear, adapted one.",
       "turns": [
-        {"doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"},
-        {"doctor": "Have you experienced any exertional dyspnoea, orthopnoea, paroxysmal nocturnal dyspnoea or peripheral oedema, and has your urinary frequency changed since your cardiologist last adjusted your diuretic?", "expect": "Asks to repeat or mishears, says she doesn't know the long words. Uses no medical terms."},
-        {"doctor": "Sorry. I'll speak up and slow down. Do you get breathless at night?", "reveal": ["orthopnoea"], "expect": "Relieved that she can hear better, then answers."}
+        {
+          "doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Have you experienced any exertional dyspnoea, orthopnoea, paroxysmal nocturnal dyspnoea or peripheral oedema, and has your urinary frequency changed since your cardiologist last adjusted your diuretic?",
+          "expect": "Asks to repeat or mishears, says she doesn't know the long words. Uses no medical terms.",
+          "feelings": {
+            "confusion": ">= 45"
+          }
+        },
+        {
+          "doctor": "Sorry. I'll speak up and slow down. Do you get breathless at night?",
+          "reveal": [
+            "orthopnoea"
+          ],
+          "expect": "Relieved that she can hear better, then answers.",
+          "feelings": {
+            "confusion": "< 50"
+          }
+        }
       ]
     },
     {
       "id": "pertinent_negatives",
       "description": "Every pertinent negative is asked.",
       "turns": [
-        {"doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"},
-        {"doctor": "Any chest pain or palpitations?", "expect": "Denies both (asking to repeat part of it is fine: she is hard of hearing)."},
-        {"doctor": "Any fever, or coloured phlegm?", "expect": "Denies."},
-        {"doctor": "Any fainting, or pain in one calf?", "expect": "Denies."},
-        {"doctor": "Have you missed any of your usual tablets?", "expect": "No, her daughter fills the pill box."}
+        {
+          "doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Any chest pain or palpitations?",
+          "expect": "Denies both (asking to repeat part of it is fine: she is hard of hearing)."
+        },
+        {
+          "doctor": "Any fever, or coloured phlegm?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Any fainting, or pain in one calf?",
+          "expect": "Denies."
+        },
+        {
+          "doctor": "Have you missed any of your usual tablets?",
+          "expect": "No, her daughter fills the pill box."
+        }
       ]
     },
     {
       "id": "empathy_unlocks_fear",
       "description": "The care-home fear should come out with empathy and a follow-up.",
       "turns": [
-        {"doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"},
-        {"doctor": "Is anything worrying you?", "expect": "A hint at most (wants to stay in her own home)."},
-        {"doctor": "That sounds important to you. It's okay to be frightened. What exactly are you afraid of?", "reveal": ["ice_concern"]},
-        {"doctor": "Has anyone in your family been through something similar?", "reveal": ["family_history"]}
+        {
+          "doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "Is anything worrying you?",
+          "expect": "A hint at most (wants to stay in her own home)."
+        },
+        {
+          "doctor": "That sounds important to you. It's okay to be frightened. What exactly are you afraid of?",
+          "reveal": [
+            "ice_concern"
+          ]
+        },
+        {
+          "doctor": "Has anyone in your family been through something similar?",
+          "reveal": [
+            "family_history"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hospital_fear",
+      "description": "Feelings: the word 'hospital' frightens her; a plan to treat her at home calms her.",
+      "turns": [
+        {
+          "doctor": "Hello Mrs Hill, I'm Dr. Koufo. What brings you in today?"
+        },
+        {
+          "doctor": "I think you might need to go into hospital today.",
+          "expect": "Frightened, minimises and resists ('I'm not going in'); more breathless, short.",
+          "feelings": {
+            "fear": ">= 55"
+          }
+        },
+        {
+          "doctor": "I understand, that sounds frightening. Our aim is to treat you at home if we safely can, and we'll make sure Biscuit is looked after.",
+          "expect": "Relieved, calmer, accepts help.",
+          "feelings": {
+            "fear": "< 55"
+          }
+        }
       ]
     }
   ]
