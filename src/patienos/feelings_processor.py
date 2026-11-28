@@ -30,7 +30,6 @@ class FeelingsProcessor(FrameProcessor):
         self._budget = budget_s
         self._base_speed = base_speed or 1.0
         self._last_turn_at = time.monotonic()
-        self._pending: asyncio.Task | None = None
         self._last_voice: tuple[str | None, float] | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:

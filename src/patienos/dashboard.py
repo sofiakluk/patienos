@@ -665,7 +665,6 @@ def _voice_line(d: DeliveryTurn | None) -> str:
 
 
 def render_dashboard(report: DebriefReport) -> str:
-    o = report.overall
     panels = []
     for imp in Importance:
         group = [r for r in report.facts if r.importance == imp]
