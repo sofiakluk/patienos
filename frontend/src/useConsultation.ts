@@ -8,7 +8,7 @@ import {
   type UserInputData,
 } from "@pipecat-ai/client-js";
 import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
-import type { Fact, FactsMessage } from "./api";
+import type { Fact, FactsMessage, SafeguardFlag } from "./api";
 
 export type Status = "connecting" | "ready" | "ended" | "error";
 
@@ -18,6 +18,8 @@ export type Message = {
   text: string;
   /** Facts this patient reply revealed. */
   revealed: Fact[];
+  /** Safeguarding warning on this doctor line, if it was flagged. */
+  flag?: SafeguardFlag;
 };
 
 export type FactMap = { total: number; unlocked: Fact[]; newIds: string[] };
@@ -88,8 +90,26 @@ export function useConsultation(conversationId: string, voice: boolean) {
       if (data.text.trim()) addDoctorLine(data.text.trim());
     };
 
+    // The flag arrives a moment after the doctor's line; attach it to that line
+    // (the latest one its question contains), or else to the latest doctor line.
+    const onSafeguardFlag = (flag: SafeguardFlag) => {
+      const question = flag.question.trim().toLowerCase();
+      setMessages((m) => {
+        const doctor = m.filter((x) => x.role === "doctor" && !x.flag);
+        const target =
+          [...doctor].reverse().find((x) => x.text && question.includes(x.text.trim().toLowerCase())) ??
+          doctor[doctor.length - 1];
+        if (!target) return m;
+        return m.map((x) => (x.id === target.id ? { ...x, flag } : x));
+      });
+    };
+
     const onServerMessage = (data: unknown) => {
-      const msg = data as FactsMessage | null;
+      const msg = data as FactsMessage | SafeguardFlag | null;
+      if (msg?.type === "safeguard_flag") {
+        onSafeguardFlag(msg);
+        return;
+      }
       if (msg?.type !== "facts") return;
       setFacts({ total: msg.total, unlocked: msg.unlocked, newIds: msg.new });
       if (!msg.new.length) return;

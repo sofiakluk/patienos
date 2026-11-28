@@ -17,8 +17,9 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from loguru import logger
 from opentelemetry import trace
-from pipecat.frames.frames import LLMMessagesAppendFrame
+from pipecat.frames.frames import LLMContextFrame, LLMMessagesAppendFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.frameworks.rtvi import RTVIServerMessageFrame
 from pydantic import BaseModel
 
 from patienos.config import Settings
@@ -180,7 +181,7 @@ class Safeguard:
                     text_prompt = (
                         prompt
                         + '\n\nRespond with ONLY a JSON object in this exact format:\n'
-                        + '{"category": "ok|off_task|unprofessional|harassment|sim_break", "reason": "one sentence"}'
+                        + '{"category": "ok|off_task|unprofessional|harassment|sim_break", "reason": "one sentence addressed to the doctor as you"}'
                     )
                     response = await messages_api.create(
                         model=self.model,
@@ -202,7 +203,7 @@ class Safeguard:
                                 },
                                 "reason": {
                                     "type": "string",
-                                    "description": "One sentence explaining the classification for an instructor",
+                                    "description": "One sentence explaining the classification, addressed to the doctor as \"you\" (e.g. \"You asked for a recipe, which is unrelated to the consultation.\")",
                                 },
                             },
                             "required": ["category", "reason"],
@@ -331,31 +332,53 @@ class SafeguardProcessor(FrameProcessor):
         self.safeguard = safeguard
         self.session_id = session_id
         self._tracer = trace.get_tracer("patienos.safeguard")
+        # The user aggregator can push the same context more than once (for
+        # example after an interruption); classify each doctor message once.
+        self._last_classified: tuple[int, str] | None = None
+
+    @staticmethod
+    def _text(content: Any) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):  # content blocks
+            return " ".join(
+                b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+            )
+        return ""
+
+    def _doctor_question(self, frame) -> tuple[str, list[dict]] | None:
+        """The doctor's new question and the history before it, or None."""
+        if isinstance(frame, LLMContextFrame):
+            # What the voice pipeline sends: the whole context, ending in the doctor's turn.
+            messages = frame.context.get_messages()
+            if not messages or messages[-1].get("role") != "user":
+                return None
+            key = (len(messages), self._text(messages[-1].get("content")))
+            if key == self._last_classified:
+                return None
+            self._last_classified = key
+            return key[1], messages[:-1]
+        if isinstance(frame, LLMMessagesAppendFrame):
+            messages = getattr(frame, "messages", [])
+            if messages and messages[-1].get("role") == "user":
+                return self._text(messages[-1].get("content")), []
+        return None
 
     async def process_frame(self, frame, direction: FrameDirection):
         """Process a frame: push immediately, then classify in background."""
+        await super().process_frame(frame, direction)
         # CRITICAL: Push frame FIRST, before any classification starts
         await self.push_frame(frame, direction)
 
-        # Only classify user messages in context frames
-        if isinstance(frame, LLMMessagesAppendFrame):
-            # Check if the last message is from the user
-            messages = getattr(frame, "messages", [])
-            if messages and messages[-1].get("role") == "user":
-                question = messages[-1].get("content", "")
-                # Get context (all messages) for the classifier
-                context = getattr(frame, "context", None)
-                if context:
-                    history = context.get_messages()
-                else:
-                    history = []
+        found = self._doctor_question(frame)
+        if found and found[0].strip():
+            question, history = found
+            # Capture current OpenTelemetry context for the background task
+            from opentelemetry import context as otel_context
 
-                # Capture current OpenTelemetry context for the background task
-                from opentelemetry import context as otel_context
-                current_context = otel_context.get_current()
-
-                # Start classification as a background task (non-blocking)
-                self.create_task(self._classify_and_flag(question, history, current_context))
+            self.create_task(
+                self._classify_and_flag(question, history, otel_context.get_current())
+            )
 
     async def _classify_and_flag(self, question: str, history: list[dict], otel_ctx=None):
         """Background task: classify and handle the flag."""
@@ -394,8 +417,6 @@ class SafeguardProcessor(FrameProcessor):
                         # Send RTVI server message for non-ok flags
                         if flag.category != FlagCategory.ok:
                             try:
-                                from pipecat.frames.frames import RTVIServerMessageFrame
-
                                 await self.push_frame(
                                     RTVIServerMessageFrame(
                                         data={
@@ -403,6 +424,7 @@ class SafeguardProcessor(FrameProcessor):
                                             "category": flag.category.value,
                                             "reason": flag.reason,
                                             "turn": flag.turn,
+                                            "question": flag.question,
                                         }
                                     ),
                                     FrameDirection.DOWNSTREAM,

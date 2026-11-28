@@ -36,6 +36,17 @@ export type Fact = {
 /** RTVI server message the bot sends after each reply that revealed something. */
 export type FactsMessage = { type: "facts"; total: number; new: string[]; unlocked: Fact[] };
 
+export type SafeguardCategory = "off_task" | "unprofessional" | "harassment" | "sim_break";
+
+/** A doctor question the safeguarding classifier flagged (never sent for "ok"). */
+export type SafeguardFlag = {
+  type: "safeguard_flag";
+  category: SafeguardCategory;
+  reason: string;
+  turn: number;
+  question: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,

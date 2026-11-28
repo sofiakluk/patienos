@@ -349,3 +349,46 @@ def test_create_safeguard_uses_claude_cli_fallback_when_llm_provider_is_claude_c
         )
         result = create_safeguard(settings, case, personality, "test-session")
         assert result is None
+
+
+async def test_processor_classifies_context_frames_once():
+    """The voice pipeline sends LLMContextFrame; each doctor message is classified once
+    and a non-ok flag goes to the client as a `safeguard_flag` server message."""
+    from patienos.models import load_case, load_personality
+    from pipecat.frames.frames import LLMContextFrame
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipecat.processors.frameworks.rtvi import RTVIServerMessageFrame
+
+    case = load_case(CASE_PATH)
+    personality = load_personality(resolve(SETTINGS.personalities_dir, "chatty"))
+    fake_client = FakeAnthropicClient(response_category="off_task", response_reason="asks for a recipe")
+    safeguard = Safeguard(
+        api_key="fake", model="fake-model", timeout=1.0, case=case, personality=personality, client=fake_client
+    )
+    processor = SafeguardProcessor(safeguard=safeguard, session_id="test-session")
+    pushed = []
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+
+    processor.push_frame = push
+    processor.create_task = lambda coro: asyncio.create_task(coro)
+
+    context = LLMContext(messages=[{"role": "user", "content": "How do I bake bread?"}])
+    frame = LLMContextFrame(context=context)
+    await processor.process_frame(frame, FrameDirection.DOWNSTREAM)
+    await processor.process_frame(frame, FrameDirection.DOWNSTREAM)  # same turn again
+    await asyncio.sleep(0.2)
+
+    assert safeguard.summary()["total_flags"] == 1
+    messages = [f.data for f in pushed if isinstance(f, RTVIServerMessageFrame)]
+    assert messages == [
+        {
+            "type": "safeguard_flag",
+            "category": "off_task",
+            "reason": "asks for a recipe",
+            "turn": 1,
+            "question": "How do I bake bread?",
+        }
+    ]

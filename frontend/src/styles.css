@@ -16,6 +16,9 @@
   --red: #b42318;
   --red-ink: #8f1d14;
   --red-tint: #fdecea;
+  --amber: #b54708;
+  --amber-ink: #7a2e0e;
+  --amber-tint: #fef4e6;
   --font: Inter, system-ui, sans-serif;
   --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
   --gutter: clamp(16px, 3vw, 32px);
@@ -230,6 +233,20 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
 }
 .found-note svg { color: var(--blue); flex-shrink: 0; }
 .found-note.is-volunteered svg { color: var(--muted); }
+.msg-doctor .bubble.is-flagged { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--amber); }
+.safeguard-note {
+  display: inline-flex; align-items: flex-start; gap: 6px; max-width: 78%;
+  padding: 6px 10px; border-radius: 10px; font-size: 12px; line-height: 1.4;
+  background: var(--amber-tint); color: var(--amber-ink); border: 1px solid #f7d7ad;
+}
+.safeguard-note svg { color: var(--amber); flex-shrink: 0; margin-top: 1px; }
+.safeguard-note.is-harassment, .safeguard-note.is-unprofessional {
+  background: var(--red-tint); color: var(--red-ink); border-color: #f4c3bd;
+}
+.msg-doctor .bubble.is-flagged:has(+ .safeguard-note.is-harassment),
+.msg-doctor .bubble.is-flagged:has(+ .safeguard-note.is-unprofessional) {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--red);
+}
 
 .composer { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--line); }
 .composer-field { flex-grow: 1; min-width: 0; }
