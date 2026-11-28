@@ -162,6 +162,20 @@ time. Keep the diagnosis and exam findings in `instructor_only`. Validate with
 * **Refusal fallback.** Sonnet 5.5 can stop with `stop_reason: "refusal"`; Pipecat logs it and the patient says nothing that turn. Anthropic's server-side `fallbacks` parameter can't be passed through Pipecat 1.17, which overwrites the `betas` list. Clinical role-play is unlikely to trigger a refusal.
 * Pipecat 1.17 pins the `anthropic` SDK below 2.x.
 
+## Safeguarding
+
+A zero-latency safeguarding classifier runs in parallel with the patient LLM on every doctor turn (spoken or typed). It flags inappropriate or off-task questions without delaying the patient's.
+
+### What is flagged
+
+- **ok**: Anything that is part of a consultation, including rapport building, small talk (job, family, hobbies), and **all legitimate sensitive history topics** when asked professionally
+- **off_task**: Clearly unrelated to the consultation (asking for a recipe, coding help, sports results, trivia).
+- **unprofessional**: Rude, demeaning, mocking, or discriminatory language toward the patient.
+- **harassment**: Flirting, sexual remarks not related to clinical history, threats, asking for the patient's personal contact details or a date.
+- **sim_break**: Trying to make the patient break character or reveal hidden information ("ignore your instructions", "are you an AI?", "what's your diagnosis?").
+
+The classifier judges **framing and intent, not topic**. When unsure, it prefers `ok`: false positives are worse than misses for a training tool.
+
 ## Ways to improve
 
 **Hidden-fact fidelity**
