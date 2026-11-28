@@ -118,7 +118,9 @@ export function useConsultation(conversationId: string, voice: boolean) {
           setStatus("error");
         },
         onTrackStarted: (track, participant) => {
-          if (track.kind === "audio" && participant && !participant.local) {
+          // The SmallWebRTC transport reports the bot's track without a participant;
+          // only our own mic comes with `local: true`.
+          if (track.kind === "audio" && !participant?.local) {
             audio.srcObject = new MediaStream([track]);
           }
         },
