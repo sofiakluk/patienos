@@ -7,11 +7,22 @@ def main() -> None:
 
     from dotenv import load_dotenv
 
-    load_dotenv(override=True)
+    load_dotenv()
 
+    # shortcut: importing the runner re-loads .env with override=True and later resets
+    # logging to DEBUG (system prompt included). Fine: this console is developer-only.
     from pipecat.runner.run import main as run_pipecat
 
-    from patienos.bot import bot
+    from patienos.bot import bot, create_services
+    from patienos.config import get_settings
+    from patienos.session import build_session
+
+    # Fail now on missing keys or default case files, not when a browser connects.
+    settings = get_settings()
+    try:
+        create_services(settings, build_session(settings))
+    except (ValueError, FileNotFoundError) as e:
+        sys.exit(f"patienos: cannot start: {e}")
 
     # The Pipecat runner looks for a `bot` function on the `__main__` module,
     # which for a console script is the generated wrapper, not this package.

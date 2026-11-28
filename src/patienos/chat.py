@@ -17,9 +17,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 import uuid
 
 from dotenv import load_dotenv
+from loguru import logger
 from opentelemetry import trace
 from pipecat.processors.aggregators.llm_context import LLMContext
 
@@ -83,15 +85,19 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
 
         turn += 1
         context.add_message({"role": "user", "content": text})
-        with tracer.start_as_current_span(
-            "turn",
-            attributes={
-                "turn.number": turn,
-                "langfuse.session.id": session_id,
-                "gen_ai.request.model": model,
-                "langfuse.observation.input": json.dumps(context.get_messages()),
-            },
-        ) as span:
+        # Same shape as the voice bot: turn -> llm.
+        with (
+            tracer.start_as_current_span(
+                "turn", attributes={"turn.number": turn, "langfuse.session.id": session_id}
+            ),
+            tracer.start_as_current_span(
+                "llm",
+                attributes={
+                    "gen_ai.request.model": model,
+                    "langfuse.observation.input": json.dumps(context.get_messages()),
+                },
+            ) as span,
+        ):
             try:
                 reply = await llm.run_inference(context) or ""
             except Exception as e:  # noqa: BLE001 - surface API/auth errors and keep the session alive
@@ -106,7 +112,10 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> None:
 
 
 def main() -> None:
-    load_dotenv(override=True)
+    load_dotenv()
+    # Pipecat logs the system prompt, hidden facts included, at DEBUG.
+    logger.remove()
+    logger.add(sys.stderr, level="INFO")
     parser = argparse.ArgumentParser(description="Text chat with the virtual patient")
     parser.add_argument("--case", default=None)
     parser.add_argument("--personality", default=None)

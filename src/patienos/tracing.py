@@ -6,6 +6,12 @@ output, token usage and TTFB). Langfuse ingests OTLP over HTTP, so we only need
 to point an exporter at it. We do not initialize the Langfuse SDK as well: it
 would install a second tracer provider next to Pipecat's.
 
+One consultation = one Langfuse trace, drawn as a graph:
+`conversation` (agent) -> `turn` (chain) -> `stt` / `llm` / `tts` (generations).
+Langfuse only draws the graph when a trace has agent/chain-type observations, so
+`_ObservationTypes` labels Pipecat's spans; typed doctor messages open turns like
+speech does (`TypedTurnObserver`); FastAPI's own HTTP spans are dropped.
+
 Note: the `llm` span input contains the full system prompt, including hidden
 facts. Fine for developers; restrict Langfuse access if trainees get accounts.
 """
@@ -13,13 +19,52 @@ facts. Fine for developers; restrict Langfuse access if trainees get accounts.
 from __future__ import annotations
 
 import base64
+import dataclasses
 
 from loguru import logger
+from opentelemetry import trace
+from opentelemetry.sdk.trace import SpanProcessor
+from pipecat.frames.frames import LLMMessagesAppendFrame, UserStartedSpeakingFrame
+from pipecat.observers.base_observer import BaseObserver, FramePushed
+from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
 from pipecat.utils.tracing.setup import setup_tracing
 
 from patienos.config import Settings
 
 _initialized = False
+
+# Span name -> Langfuse observation type. stt/llm/tts become generations on their own.
+_TYPES = {"conversation": "agent", "turn": "chain"}
+
+
+class _ObservationTypes(SpanProcessor):
+    def on_start(self, span, parent_context=None):
+        if obs_type := _TYPES.get(span.name):
+            span.set_attribute("langfuse.observation.type", obs_type)
+
+
+class TypedTurnObserver(BaseObserver):
+    """Opens a turn for each typed doctor message (prebuilt client's text box).
+
+    Pipecat starts a turn only on speech (UserStartedSpeakingFrame), so without
+    this every typed exchange after the first lands directly under `conversation`.
+    """
+
+    def __init__(self, tracker: TurnTrackingObserver):
+        super().__init__()
+        self._tracker = tracker
+
+    async def on_push_frame(self, data: FramePushed):
+        f = data.frame
+        if (
+            data.first_push
+            and isinstance(f, LLMMessagesAppendFrame)
+            and f.run_llm
+            and any(m.get("role") == "user" for m in f.messages)
+        ):
+            await self._tracker.on_push_frame(
+                dataclasses.replace(data, frame=UserStartedSpeakingFrame())
+            )
 
 
 def init_tracing(settings: Settings) -> bool:
@@ -37,7 +82,12 @@ def init_tracing(settings: Settings) -> bool:
         token = base64.b64encode(
             f"{settings.langfuse_public_key}:{settings.langfuse_secret_key}".encode()
         ).decode()
-        exporter = OTLPSpanExporter(
+        class _NoHttpSpans(OTLPSpanExporter):
+            # FastAPI traces every runner request as its own trace; not part of a consultation.
+            def export(self, spans):
+                return super().export([s for s in spans if s.instrumentation_scope.name != "fastapi"])
+
+        exporter = _NoHttpSpans(
             endpoint=f"{settings.langfuse_host.rstrip('/')}/api/public/otel/v1/traces",
             headers={"Authorization": f"Basic {token}"},
         )
@@ -51,6 +101,7 @@ def init_tracing(settings: Settings) -> bool:
         console_export=settings.tracing_console,
     )
     if _initialized:
+        trace.get_tracer_provider().add_span_processor(_ObservationTypes())
         logger.info(f"Tracing enabled (langfuse={'yes' if exporter else 'no'})")
     return _initialized
 

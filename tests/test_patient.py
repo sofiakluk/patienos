@@ -172,3 +172,23 @@ def test_personalities_are_case_neutral():
         p = load_personality(path)
         text = " ".join([p.description, *p.speech_style, p.answer_length, p.sensitive_topics, *p.example_lines])
         assert not banned.search(text), f"{path.name}: {banned.search(text).group()!r}"
+
+
+async def test_failed_session_closes_the_webrtc_call(monkeypatch):
+    from types import SimpleNamespace
+
+    import patienos.bot as bot_module
+
+    closed = []
+
+    class Conn:
+        async def disconnect(self):
+            closed.append(True)
+
+    async def fake_transport(*_):
+        return object()
+
+    monkeypatch.setattr(bot_module, "create_transport", fake_transport)
+    args = SimpleNamespace(body={"case_id": "no_such_case"}, webrtc_connection=Conn())
+    await bot_module.bot(args)
+    assert closed == [True]

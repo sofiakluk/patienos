@@ -38,7 +38,7 @@ from pipecat.workers.runner import WorkerRunner
 from patienos.config import Settings, get_settings
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
-from patienos.tracing import init_tracing, session_attributes
+from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
 
 
 def create_services(
@@ -118,6 +118,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             user_id=session.user_id,
         ),
     )
+    if worker.turn_tracking_observer:
+        worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
 
@@ -139,4 +141,10 @@ async def bot(runner_args: RunnerArguments):
         "webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     }
     transport = await create_transport(runner_args, transport_params)
-    await run_bot(transport, runner_args)
+    try:
+        await run_bot(transport, runner_args)
+    except Exception:  # noqa: BLE001 - any setup failure must close the call
+        # Without this the browser waits on a dead call, e.g. after an unknown case_id.
+        logger.exception("Session failed")
+        if conn := getattr(runner_args, "webrtc_connection", None):
+            await conn.disconnect()

@@ -102,3 +102,11 @@ async def test_sonnet_request_and_token_streaming():
     # Prompt caching marks the static system prompt.
     assert not isinstance(system, str) and "cache_control" in system[-1]
     assert params["messages"][-1]["role"] == "user"
+
+
+def test_openai_compatible_provider_points_at_base_url():
+    settings = Settings(_env_file=None, llm_provider="openai", llm_api_key="test")
+    llm = create_llm_service(settings, "You are the patient.")
+    assert str(llm._client.base_url) == "https://api.anthropic.com/v1/"
+    assert llm._settings.model == "claude-sonnet-5-5"
+    assert llm._settings.system_instruction == "You are the patient."

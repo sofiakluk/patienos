@@ -109,8 +109,11 @@ OpenTelemetry spans are exported over OTLP/HTTP to `{host}/api/public/otel/v1/tr
 > ⚠️ The `llm` span input contains the system prompt, including hidden facts.
 > That's fine for developers. Don't give trainees access to the Langfuse project.
 
-The text chat (`patienos-chat`) traces too: one `conversation` trace per run
-(same session attributes) with a `turn` generation per exchange.
+One consultation is one trace, which Langfuse draws as a graph (trace view →
+Graph): `conversation` (agent) → `turn` (chain, one per doctor message, spoken
+or typed) → `stt` / `llm` / `tts` (generations). The text chat
+(`patienos-chat`) produces the same shape. FastAPI's own per-request HTTP spans
+are dropped so they don't show up as extra traces.
 
 Set `TRACING_CONSOLE=true` to print spans locally without Langfuse.
 

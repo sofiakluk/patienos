@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     # LLM_PROVIDER=claude-cli: dev stopgap that runs the logged-in `claude` CLI
     # (claude.ai plan) instead of calling the API with a key.
     claude_cli_path: str = "claude"
+    # LLM_PROVIDER=openai: any OpenAI-compatible Chat Completions API.
+    # shortcut: defaults to Claude's OpenAI-compatible endpoint for development;
+    # set LLM_BASE_URL to the real provider (or empty for api.openai.com) later.
+    llm_base_url: str | None = "https://api.anthropic.com/v1/"
+    llm_api_key: str | None = None
 
     # --- Speech ---
     deepgram_api_key: str | None = None

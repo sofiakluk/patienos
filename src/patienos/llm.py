@@ -9,13 +9,7 @@ tracing code changes.
 Reusing Pipecat's provider services (instead of wrapping SDKs ourselves) keeps
 token streaming, interruption handling, TTFB metrics and `@traced_llm` spans.
 
-To add a provider, e.g. OpenAI:
-
-    @register("openai")
-    def _openai(settings, system_prompt):
-        from pipecat.services.openai.llm import OpenAILLMService
-        return OpenAILLMService(api_key=..., settings=OpenAILLMService.Settings(
-            model=settings.llm_model, system_instruction=system_prompt))
+To add a provider, register a factory like `_openai` below.
 """
 
 from __future__ import annotations
@@ -83,6 +77,26 @@ def _anthropic(settings: Settings, system_prompt: str) -> LLMService:
     return AnthropicLLMService(
         api_key=settings.anthropic_api_key,
         settings=_anthropic_settings(settings, system_prompt),
+    )
+
+
+@register("openai")
+def _openai(settings: Settings, system_prompt: str) -> LLMService:
+    """Any OpenAI-compatible Chat Completions API, picked by LLM_BASE_URL."""
+    from pipecat.services.openai.llm import OpenAILLMService
+
+    # Required: without it the OpenAI client would send OPENAI_API_KEY to LLM_BASE_URL.
+    if not settings.llm_api_key:
+        raise ValueError("LLM_API_KEY is not set")
+
+    return OpenAILLMService(
+        api_key=settings.llm_api_key,
+        base_url=settings.llm_base_url or None,
+        settings=OpenAILLMService.Settings(
+            model=settings.llm_model,
+            system_instruction=system_prompt,
+            max_completion_tokens=settings.llm_max_tokens,
+        ),
     )
 
 
