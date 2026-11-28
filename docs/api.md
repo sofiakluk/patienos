@@ -257,7 +257,7 @@ them into callbacks and methods. These are the ones a PatienOS frontend needs.
 | `bot-interrupted` | The doctor talked over the patient |
 | `error` | Show it, then reconnect or leave |
 | `metrics` | Processing time and time to first byte per service, for debugging |
-| `server-message` | `{"type": "facts", ...}`: the [fact map](#fact-map). Other types are reserved for later features, such as lab results. |
+| `server-message` | `{"type": "facts", ...}`: the [fact map](#fact-map). `{"type": "safeguard_flag", ...}`: a [safeguarding warning](#safeguarding-warnings). Other types are reserved for later features, such as lab results. |
 
 The live captions and the stored transcript can differ slightly. After a session,
 treat `GET /api/conversations/{id}` as the record.
@@ -295,6 +295,27 @@ a resumed conversation shows what was already found.
 - It's an LLM judgement: it can miss a reveal or count one that isn't there.
 - `FACTS_TRACKING=false` turns it off. `FACTS_MODEL` picks a smaller model for it
   (default: `LLM_MODEL`, same provider).
+
+### Safeguarding warnings
+
+A classifier (`src/patienos/safeguard.py`) checks every message you send, spoken or typed,
+in parallel with the patient's reply. When a message is not `ok`, the bot sends:
+
+```json
+{
+  "type": "safeguard_flag",
+  "category": "off_task",
+  "reason": "You asked for a bread recipe, which is unrelated to the consultation.",
+  "turn": 3,
+  "question": "Can you give me a good bread recipe?"
+}
+```
+
+- `reason` speaks to the trainee directly ("You asked…").
+- `category` is `off_task`, `unprofessional`, `harassment` or `sim_break`. `ok` is never sent.
+- It arrives a moment after your message and never blocks or changes the patient's reply.
+  The web app shows it as a warning under the message it flags.
+- `SAFEGUARD_ENABLED=false` turns it off.
 
 ---
 
