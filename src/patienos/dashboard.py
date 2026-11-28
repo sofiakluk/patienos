@@ -84,13 +84,28 @@ padding:32px clamp(16px,4vw,40px) 56px;display:flex;flex-direction:column;gap:20
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 
 .ring{padding:clamp(18px,2.5vw,24px);display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center}
-.ring svg{flex:0 0 auto;width:min(190px,100%);height:auto}
-.ring-track{stroke:var(--fill)}
+.ring svg{flex:0 0 auto;width:min(270px,100%);height:auto;overflow:visible}
 .seg-content{--seg:#2b50d6}.seg-empathy{--seg:#0f9d76}.seg-loudness{--seg:#e07b12}
 .seg-pace{--seg:#8b46c9}.seg-interruptions{--seg:#d6336c}.seg-tone{--seg:#0e93b5}
-.ring circle[class^=seg-]{stroke:var(--seg)}
-.ring-n{font:700 52px var(--font-display);fill:var(--ink)}
-.ring-sub{font:500 13px var(--font);fill:var(--muted)}
+.radar-bg{fill:#26221c;stroke:#fff;stroke-width:1.5;stroke-linejoin:round}
+.radar-bg{fill:var(--bg);stroke:var(--line);stroke-width:1.5;stroke-linejoin:round}
+.radar-grid{fill:none;stroke:var(--line);stroke-width:1}
+.radar-shape{fill:var(--blue);fill-opacity:.16;stroke:var(--blue);stroke-width:2;stroke-linejoin:round}
+.radar-dot{fill:var(--surface);stroke:var(--blue);stroke-width:2}
+.radar-badge circle{fill:color-mix(in srgb,var(--seg,var(--muted)) 12%,#fff)}
+.radar-badge svg{color:var(--seg,var(--muted));overflow:visible}
+.radar-badge.na svg{opacity:.5}
+.ring-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.ring-total{color:var(--muted);font-size:13px;font-weight:500}
+.ring-total b{font:700 34px var(--font-display);color:var(--ink);margin-right:4px}
+@keyframes radar-grow{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes radar-pop{from{transform:scale(0)}60%{transform:scale(1.15)}to{transform:scale(1)}}
+@keyframes radar-fade{from{opacity:0}to{opacity:1}}
+.radar-bg,.radar-lines{animation:radar-fade .4s ease-out both}
+.radar-shape{transform-origin:0 0;animation:radar-grow .7s cubic-bezier(.2,.8,.2,1.1) .2s both}
+.radar-dot,.radar-badge>g{transform-box:fill-box;transform-origin:center;
+animation:radar-pop .35s ease-out both}
+@media (prefers-reduced-motion:reduce){.radar *{animation:none!important}}
 .ring-list{list-style:none;margin:0;padding:0;display:grid;
 grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 @media (max-width:960px){.ring-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -100,8 +115,9 @@ grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 .ring-list li .small{grid-column:1/-1;font-size:13px}
 .ring-list b{font-family:var(--font-display);font-size:22px;font-variant-numeric:tabular-nums}
 .ring-list .na b{color:var(--muted)}
-.ring-list i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;
-background:var(--seg,var(--line))}
+.ring-list .eyebrow{display:inline-flex;align-items:center}
+.ring-list i{display:inline-grid;place-items:center;margin-right:6px;color:var(--seg,var(--muted))}
+.ring-list .na i{color:var(--muted)}
 .voice{display:block;margin-top:2px;font-size:12px;color:var(--muted);text-align:right}
 .voice .flag{color:var(--red-ink);font-weight:600}
 
@@ -453,35 +469,70 @@ def _fact(r: FactResult) -> str:
     return "\n".join(parts)
 
 
+# 24x24 stroke glyphs, one per score dimension (see RingSegment.key).
+_SEG_ICONS = {
+    "content": '<path d="M6 7h12M6 12h12M6 17h7"/>',
+    "empathy": '<path d="M12 19s-7-4.2-7-9.5A3.8 3.8 0 0 1 12 7.3a3.8 3.8 0 0 1 7 2.2C19 14.8 12 19 12 19z"/>',
+    "loudness": '<path d="M5 10v4h3l4 3.5v-11L8 10z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5"/>',
+    "pace": '<path d="M5 16a7 7 0 1 1 14 0"/><path d="M12 16l3-4"/>',
+    "interruptions": '<path d="M5 9h14M5 15h14"/><path d="M16 6l3 3M8 18l-3-3"/>',
+    "tone": '<path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/>',
+}
+
+
+def _seg_icon(key: str, size: int = 18) -> str:
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            f'{_SEG_ICONS.get(key, "<circle cx=\"12\" cy=\"12\" r=\"4\"/>")}</svg>')
+
+
 def _score_ring(segs: list[RingSegment]) -> str:
-    """Donut of equal slices, one per dimension; each slice fills to its score."""
+    """Radar polygon, one axis per dimension; the filled shape reaches each axis's score."""
     if not segs:
         return ""
-    r, w, c = 80, 22, 2 * math.pi * 80
-    slot, gap = c / len(segs), 6
-    arcs = []
+    n, R = len(segs), 80
+
+    def pt(i: int, r: float) -> tuple[float, float]:
+        a = 2 * math.pi * i / n - math.pi / 2  # first axis points up
+        return r * math.cos(a), r * math.sin(a)
+
+    def poly(rs: list[float]) -> str:
+        return " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(i, r) for i, r in enumerate(rs)))
+
+    grid = "".join(f'<polygon class="radar-grid" points="{poly([R * k / 5] * n)}"/>' for k in range(1, 5))
+    spokes = "".join(f'<line class="radar-grid" x2="{x:.1f}" y2="{y:.1f}"/>' for x, y in (pt(i, R) for i in range(n)))
+    vals = [R * (s.score or 0) / 100 for s in segs]
+    dots, badges = [], []
     for i, s in enumerate(segs):
-        start, length = i * slot + gap / 2, slot - gap
-        dash = lambda n: f'stroke-dasharray="{n:.1f} {c - n:.1f}" stroke-dashoffset="{-start:.1f}"'  # noqa: E731
-        arcs.append(f'<circle class="ring-track" r="{r}" {dash(length)}/>')
-        if s.score:
-            arcs.append(f'<circle class="seg-{s.key}" r="{r}" {dash(length * s.score / 100)}>'
-                        f"<title>{escape(s.label)}: {s.score:.0f}</title></circle>")
+        x, y = pt(i, vals[i])
+        bx, by = pt(i, R + 30)
+        delay = f'style="animation-delay:{0.45 + 0.07 * i:.2f}s"'
+        tip = f"<title>{escape(s.label)}: {'not measured' if s.score is None else f'{s.score:.0f}'}</title>"
+        if s.score is not None:
+            dots.append(f'<circle class="radar-dot" cx="{x:.1f}" cy="{y:.1f}" r="4" {delay}>{tip}</circle>')
+        cls = f"seg-{s.key}" if s.score is not None else "na"
+        badges.append(
+            f'<g class="radar-badge {cls}" transform="translate({bx:.1f} {by:.1f})">{tip}'
+            f'<g {delay}><circle r="18"/><g transform="translate(-11 -11)">{_seg_icon(s.key, 22)}</g>'
+            f'</g></g>'
+        )
     total = overall_score(segs)
     items = "".join(
         f'<li class="{f"seg-{s.key}" if s.score is not None else "na"}"><span class="eyebrow">'
-        f'<i aria-hidden="true"></i>{escape(s.label)}</span>'
+        f'<i>{_seg_icon(s.key, 18)}</i>{escape(s.label)}</span>'
         f'<b>{"–" if s.score is None else f"{s.score:.0f}"}</b>'
         f'<span class="muted small">{escape(s.detail)}</span></li>'
         for s in segs
     )
     return f"""<section class="card ring" aria-labelledby="h-ring">
-<svg viewBox="-110 -110 220 220" role="img" aria-label="Overall {total or 0:.0f} of 100">
-<g transform="rotate(-90)" fill="none" stroke-width="{w}">{"".join(arcs)}</g>
-<text class="ring-n" text-anchor="middle" y="14">{"–" if total is None else f"{total:.0f}"}</text>
-<text class="ring-sub" text-anchor="middle" y="38">overall</text></svg>
+<svg class="radar" viewBox="-135 -135 270 270" role="img" aria-label="Overall {total or 0:.0f} of 100">
+<polygon class="radar-bg" points="{poly([R] * n)}"/>
+<g class="radar-lines">{grid}{spokes}</g>
+<polygon class="radar-shape" points="{poly(vals)}"/>
+{"".join(dots)}{"".join(badges)}</svg>
 <div style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
-<h2 id="h-ring" class="title-sm" title="Overall = mean of the measured slices. Voice slices need a voice call.">How it went</h2>
+<div class="ring-head"><h2 id="h-ring" class="title-sm" title="Overall = mean of the measured scores. Voice scores need a voice call.">How it went</h2>
+<span class="ring-total"><b>{"–" if total is None else f"{total:.0f}"}</b>/100 overall</span></div>
 <ul class="ring-list">{items}</ul>
 </div></section>"""
 
