@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from patienos.config import Settings, get_settings
+from patienos.facts import case_facts
 from patienos.models import load_case, load_personality
 from patienos.session import start_conversation
 from patienos.store import ConversationStore
@@ -50,7 +51,21 @@ def list_cases(settings: SettingsDep) -> list[dict]:
     cases = []
     for path in sorted(settings.cases_dir.glob("*.json")):
         case = load_case(path)
-        cases.append({"case_id": path.stem, "title": case.title, "language": case.language})
+        p = case.patient
+        cases.append(
+            {
+                "case_id": path.stem,
+                "title": case.title,
+                "language": case.language,
+                # Preview for the case picker: who the patient is and what they come in
+                # with, which they say freely anyway. Never a hidden fact's content.
+                "patient": {"name": p.name, "age": p.age, "sex": p.sex, "occupation": p.occupation},
+                "chief_complaint": case.presenting_complaint.chief_complaint,
+                "opening_statement": case.presenting_complaint.opening_statement,
+                "setting": case.setting,
+                "fact_count": len(case_facts(case)),
+            }
+        )
     return cases
 
 

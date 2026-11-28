@@ -8,9 +8,6 @@ import asyncio
 import json
 
 from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     EndFrame,
@@ -30,12 +27,9 @@ from patienos.llm import create_llm_service
 from patienos.tracing import TypedTurnObserver, _ObservationTypes
 
 
-async def test_typed_turns_nest_under_one_conversation():
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(_ObservationTypes())
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
+async def test_typed_turns_nest_under_one_conversation(span_exporter):
+    exporter = span_exporter
+    trace.get_tracer_provider().add_span_processor(_ObservationTypes())
 
     llm = create_llm_service(Settings(_env_file=None, anthropic_api_key="test"), "You are a patient.")
     llm._client = _FakeClient(["Chest pain."])

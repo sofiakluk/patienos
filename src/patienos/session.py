@@ -31,6 +31,8 @@ class PatientSession:
     user_id: str | None = None
     conversation_id: str | None = None
     history: list[dict] = field(default_factory=list)  # stored transcript to resume from
+    # Facts revealed so far: {"id", "asked"} (plain ids in older conversations).
+    unlocked_facts: list = field(default_factory=list)
 
 
 def build_session(
@@ -41,7 +43,10 @@ def build_session(
 ) -> PatientSession:
     case = load_case(resolve(settings.cases_dir, case_id or settings.default_case))
     personality = load_personality(
-        resolve(settings.personalities_dir, personality_id or settings.default_personality)
+        resolve(
+            settings.personalities_dir,
+            personality_id or case.suggested_personality or settings.default_personality,
+        )
     )
     prompt = build_system_prompt(case, personality)
     return PatientSession(
@@ -62,8 +67,11 @@ def start_conversation(
 ) -> dict:
     """Validate the case and personality, then store a new, empty conversation."""
     case_id = case_id or settings.default_case
-    personality_id = personality_id or settings.default_personality
     session = build_session(settings, case_id, personality_id, user_id)  # raises on bad ids
+    # Same fallback as build_session, so the stored id is the personality actually used.
+    personality_id = (
+        personality_id or session.case.suggested_personality or settings.default_personality
+    )
     return store.create(
         case_id=case_id, personality_id=personality_id, prompt_id=session.prompt_id, user_id=user_id
     )
@@ -91,4 +99,9 @@ def session_from_body(settings: Settings, body: Any) -> PatientSession:
         conversation["personality_id"],
         conversation["user_id"],
     )
-    return replace(session, conversation_id=conversation["id"], history=conversation["messages"])
+    return replace(
+        session,
+        conversation_id=conversation["id"],
+        history=conversation["messages"],
+        unlocked_facts=conversation.get("facts", []),
+    )

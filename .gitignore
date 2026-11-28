@@ -5,3 +5,4 @@ __pycache__/
 .env
 debriefs/
 .DS_Store
+var/

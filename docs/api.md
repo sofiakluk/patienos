@@ -48,21 +48,29 @@ await client.startBotAndConnect({
 
 ### `GET /api/cases`
 
-The cases a trainee can choose from. It returns only what may be shown before the
-consultation: never `instructor_only` (diagnosis, vitals, exam) or the hidden facts.
+The cases a trainee can choose from, with a preview for the case picker. It returns
+only what may be shown before the consultation: who the patient is and what they come
+in with (which they say freely anyway). Never `instructor_only` (diagnosis, vitals,
+exam) or a hidden fact's content.
 
 ```json
 [
   {
-    "case_id": "acs_chest_pain_template",
-    "title": "Chest pressure on exertion, now at rest (template case)",
-    "language": "en"
+    "case_id": "sarah_celiac_unclear",
+    "title": "Tired, bloated 34-year-old whose low iron never gets better",
+    "language": "en",
+    "patient": { "name": "Sarah Kowalski", "age": 34, "sex": "female", "occupation": "UX designer, works mostly from home" },
+    "chief_complaint": "profound fatigue for ~2 years",
+    "opening_statement": "Hi. Before we start: I've been here four times about this...",
+    "setting": "Your GP practice. ...",
+    "fact_count": 41
   }
 ]
 ```
 
 `case_id` is the file name in `data/cases/`. Case authors write `title`, so keep
-diagnoses out of it.
+diagnoses out of it. `fact_count` is the number of facts on the fact map: the
+presenting symptoms plus the hidden facts.
 
 ### `GET /api/personalities`
 
@@ -85,7 +93,7 @@ Creates an empty conversation. Every field is optional; missing ones fall back t
 `DEFAULT_CASE`, `DEFAULT_PERSONALITY` and no user.
 
 ```json
-{ "case_id": "acs_chest_pain_template", "personality_id": "shy", "user_id": "doc-1" }
+{ "case_id": "sarah_celiac_unclear", "personality_id": "shy", "user_id": "doc-1" }
 ```
 
 **201 Created**: a [conversation](#conversation-object) with `messages: []`.
@@ -110,7 +118,7 @@ Previous conversations, latest activity first, **without** `messages`.
   {
     "id": "b5adaded-4f1e-4885-923b-c067a2cccb7e",
     "user_id": "doc-1",
-    "case_id": "acs_chest_pain_template",
+    "case_id": "sarah_celiac_unclear",
     "personality_id": "shy",
     "prompt_id": "def7520beeb0",
     "created_at": "2026-11-28T15:38:40.519106+00:00",
@@ -138,12 +146,13 @@ unknown id.
 | `prompt_id` | string | Hash of the system prompt used on the last save. It changes when the prompt templates change; compare prompt versions in Langfuse with it. |
 | `created_at`, `updated_at` | string | `updated_at` moves on every save |
 | `message_count` | int | Number of entries in `messages` |
+| `facts` | array | Only on `GET /api/conversations/{id}` and `POST`. Revealed facts in reveal order, each `{"id": "...", "asked": true \| false}` (see [fact map](#fact-map)). Conversations saved before `asked` existed hold plain id strings; treat those as asked. |
 | `messages` | array | Only on `GET /api/conversations/{id}` and `POST`. Each entry is `{"role": "user" \| "assistant", "content": "..."}`, where `user` is the doctor and `assistant` the patient. |
 
 ```json
 "messages": [
   { "role": "user", "content": "Hello, what brings you in?" },
-  { "role": "assistant", "content": "Um, I've been getting this pressure in my chest..." }
+  { "role": "assistant", "content": "Hi. Before we start: I've been here four times about this..." }
 ]
 ```
 
@@ -248,10 +257,44 @@ them into callbacks and methods. These are the ones a PatienOS frontend needs.
 | `bot-interrupted` | The doctor talked over the patient |
 | `error` | Show it, then reconnect or leave |
 | `metrics` | Processing time and time to first byte per service, for debugging |
-| `server-message` | Reserved for later features, such as lab results |
+| `server-message` | `{"type": "facts", ...}`: the [fact map](#fact-map). Other types are reserved for later features, such as lab results. |
 
 The live captions and the stored transcript can differ slightly. After a session,
 treat `GET /api/conversations/{id}` as the record.
+
+### Fact map
+
+After every patient reply, a second LLM call (the fact judge, `src/patienos/facts.py`)
+reads the exchange and names the facts the patient just revealed. When it finds new
+ones, the bot sends a server message. It also sends one when the client is ready, so
+a resumed conversation shows what was already found.
+
+```json
+{
+  "type": "facts",
+  "total": 41,
+  "new": ["mouth_ulcers"],
+  "unlocked": [
+    { "id": "fatigue", "category": "Presenting complaint", "text": "profound fatigue for ~2 years", "asked": true },
+    { "id": "mouth_ulcers", "category": "Symptoms", "text": "gets mouth ulcers again and again", "asked": true },
+    { "id": "exercise", "category": "Social history", "text": "used to go bouldering three times a week", "asked": false }
+  ]
+}
+```
+
+- `unlocked` is the full list each time, in reveal order. Replace your state with it.
+- `new` holds the ids found by this reply; it's empty on the snapshot at connect.
+- `asked: false` means the patient told the fact without the doctor asking for it (a
+  patient leak). Show it, but don't count it as found by the student. Presenting
+  symptoms are always `asked: true`.
+- Facts that aren't revealed never leave the server, so a trainee can't find them in
+  the browser.
+- The judge runs in the background, so the message arrives a moment after the reply.
+- A fact counts only once the patient has told every detail of it (amounts, how
+  often, since when, doses, reasons), possibly over several replies.
+- It's an LLM judgement: it can miss a reveal or count one that isn't there.
+- `FACTS_TRACKING=false` turns it off. `FACTS_MODEL` picks a smaller model for it
+  (default: `LLM_MODEL`, same provider).
 
 ---
 

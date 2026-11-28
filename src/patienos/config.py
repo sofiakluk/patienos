@@ -29,17 +29,21 @@ class Settings(BaseSettings):
     # set LLM_BASE_URL to the real provider (or empty for api.openai.com) later.
     llm_base_url: str | None = "https://api.anthropic.com/v1/"
     llm_api_key: str | None = None
+    # Fact map: a second LLM call after each reply names the facts the patient revealed.
+    facts_tracking: bool = True
+    facts_model: str | None = None  # empty = LLM_MODEL; a small model (e.g. claude-haiku-5-5) is enough
 
     # --- Speech ---
     deepgram_api_key: str | None = None
     deepgram_model: str = "nova-3"
     cartesia_api_key: str | None = None
-    cartesia_voice_id: str = "86e30c1d-714b-4074-a1f2-1cb6b552fb49"
+    cartesia_voice_id: str = "86e30c1d-714b-4074-a1f2-1cb6b552fb49"  # male and "other" patients (Carson)
+    cartesia_female_voice_id: str = "db408a93-859c-4a0a-b6a2-220c074cc90d"  # female patients (Hana)
 
     # --- Content ---
     cases_dir: Path = PROJECT_ROOT / "data" / "cases"
     personalities_dir: Path = PROJECT_ROOT / "data" / "personalities"
-    default_case: str = "acs_chest_pain_template"
+    default_case: str = "sarah_celiac_unclear"
     default_personality: str = "chatty"
     conversations_db: Path = PROJECT_ROOT / "var" / "conversations.db"  # SQLite, created on use
 

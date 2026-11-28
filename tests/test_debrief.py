@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from patienos.config import Settings
@@ -10,10 +12,11 @@ from patienos.debrief import (
     score,
     transcript_from_messages,
 )
-from patienos.models import Importance, load_case, resolve
+from patienos.models import Importance, load_case
 
 SETTINGS = Settings(_env_file=None)
-CASE = load_case(resolve(SETTINGS.cases_dir, SETTINGS.default_case))
+# The transcript below is a chest-pain consultation, so pin the test case to match.
+CASE = load_case(Path(__file__).parent / "fixtures" / "acs_chest_pain_template.json")
 
 MESSAGES = [
     {"role": "user", "content": "Hello, I'm Dr. Lee. What brings you in today?"},

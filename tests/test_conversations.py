@@ -20,6 +20,7 @@ from patienos.api import router
 from patienos.bot import persist_transcript
 from patienos.config import Settings, get_settings
 from patienos.llm import create_llm_service
+from patienos.models import load_case
 from patienos.session import session_from_body, start_conversation
 from patienos.store import ConversationStore, transcript
 
@@ -39,18 +40,29 @@ def api(settings):
 
 def test_listings_show_no_instructor_or_hidden_data(api):
     cases = api.get("/api/cases").json()
-    assert cases == [
-        {
-            "case_id": "acs_chest_pain_template",
-            "title": cases[0]["title"],
-            "language": "en",
-        }
-    ]
+    cases_dir = get_settings().cases_dir
+    assert [c["case_id"] for c in cases] == sorted(p.stem for p in cases_dir.glob("*.json"))
     text = json.dumps(cases).lower()
-    for secret in ("acute coronary", "nstemi", "sildenafil", "instructor"):
-        assert secret not in text
+    for preview in cases:
+        assert set(preview) == {
+            "case_id", "title", "language", "patient", "chief_complaint",
+            "opening_statement", "setting", "fact_count",
+        }  # fmt: skip
+        case = load_case(cases_dir / f"{preview['case_id']}.json")
+        assert preview["patient"]["name"] == case.patient.name
+        assert preview["fact_count"] == len(case.presenting_complaint.known_symptoms) + len(
+            case.hidden_facts
+        )
+        io = case.instructor_only
+        for secret in [io.diagnosis, *io.learning_objectives, *io.sources]:
+            assert secret.lower() not in text, secret[:60]
+        for fact in case.hidden_facts:  # hidden facts appear only once the patient says them
+            assert fact.fact.lower() not in text, fact.id
+    assert "instructor" not in text
     assert [p["personality_id"] for p in api.get("/api/personalities").json()] == [
         "chatty",
+        "distrustful",
+        "overly_positive",
         "shy",
     ]
 
@@ -61,7 +73,7 @@ def test_create_list_and_get_conversations(api):
     )
     assert created.status_code == 201
     conv = created.json()
-    assert conv["case_id"] == "acs_chest_pain_template"
+    assert conv["case_id"] == get_settings().default_case
     assert conv["personality_id"] == "shy"
     assert conv["messages"] == [] and conv["message_count"] == 0
     api.post("/api/conversations", json={"user_id": "doc-2"})
@@ -157,3 +169,13 @@ async def test_pipeline_saves_each_reply_when_resuming(settings):
     ]
     await worker.queue_frames([EndFrame()])
     await asyncio.wait_for(run, 5)
+
+
+def test_new_conversation_uses_the_cases_suggested_personality(api):
+    walter = api.post("/api/conversations", json={"case_id": "walter_pancreatic_bad_news"}).json()
+    assert walter["personality_id"] == "overly_positive"
+    chosen = api.post(
+        "/api/conversations",
+        json={"case_id": "walter_pancreatic_bad_news", "personality_id": "shy"},
+    ).json()
+    assert chosen["personality_id"] == "shy"

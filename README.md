@@ -19,7 +19,8 @@ mic ─▶ Deepgram STT ─▶ user turn ─▶ LLM (Claude Sonnet 5.5) ─▶ C
 ```bash
 uv sync
 cp .env.example .env          # add ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, CARTESIA_API_KEY
-uv run patienos               # open the printed URL (prebuilt WebRTC client) and start talking
+(cd frontend && npm install && npm run build)   # once, and after frontend changes
+uv run patienos               # web app at http://localhost:7860/app/ (prebuilt test client at /client)
 uv run patienos-chat --personality shy   # text-only chat, needs only ANTHROPIC_API_KEY
 uv run pytest
 ```
@@ -41,7 +42,7 @@ brings you in today?").
 
 ```http
 POST /start
-{"transport": "webrtc", "body": {"case_id": "acs_chest_pain_template", "personality_id": "shy", "user_id": "doctor-42"}}
+{"transport": "webrtc", "body": {"case_id": "sarah_celiac_unclear", "personality_id": "shy", "user_id": "doctor-42"}}
 ```
 
 ## API for a custom frontend
@@ -53,7 +54,7 @@ handshake and realtime messages: [`docs/api.md`](docs/api.md); live schema at
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/cases` | Cases to pick from: `case_id`, `title`, `language` (never the hidden or instructor data) |
+| `GET /api/cases` | Cases to pick from, with a preview: patient, chief complaint, opening line, setting, `fact_count` (never the hidden or instructor data) |
 | `GET /api/personalities` | `personality_id`, `name`, `description` |
 | `POST /api/conversations` | New conversation: `{case_id?, personality_id?, user_id?}` → `201` with its `id` |
 | `GET /api/conversations?user_id=` | Previous conversations, newest first, with `message_count` (no messages) |
@@ -67,6 +68,45 @@ doctor to speak. A `/start` without `conversation_id` (the prebuilt client)
 creates a new conversation from `case_id` / `personality_id` or the defaults.
 In Langfuse, the session id is the conversation id, so every connection to one
 conversation is grouped together.
+
+## Web app
+
+`frontend/` is the trainee's web app (Vite, React, TypeScript), built on the
+"Clinical Light" design: a case picker and the live consultation.
+
+* **Case picker:** the cases with a preview (patient, opening line, number of
+  facts), a personality, and voice or keyboard.
+* **Live consultation:** the conversation (spoken or typed), a mic toggle, and a
+  **fact map** that lists only the facts the patient has revealed so far, grouped
+  by category, with no counts, so it gives no hint of what is left to find. Facts
+  come from the fact judge (see [`docs/api.md`](docs/api.md#fact-map)); unrevealed
+  facts never reach the browser.
+
+### Opening the app
+
+1. Build the frontend once (and again after changing it). Needs Node.js 20.19+ or 22.12+:
+
+   ```bash
+   cd frontend
+   npm install
+   npm run build
+   cd ..
+   ```
+
+2. Put `ANTHROPIC_API_KEY` (or `LLM_PROVIDER=claude-cli`), `DEEPGRAM_API_KEY` and
+   `CARTESIA_API_KEY` in `.env`. The server refuses to start without the speech keys.
+3. Start the backend: `uv run patienos`.
+4. Open **http://localhost:7860/app/** in Chrome, Edge or Firefox. The trailing
+   `/app/` matters: `http://localhost:7860/` opens Pipecat's test client instead.
+5. Pick a case, click **Start consultation** and allow microphone access when the
+   browser asks. You speak first. With **Keyboard** chosen, type instead.
+
+If the page says "Couldn't load the cases", the backend isn't running. If it says
+"Web app not built" in the server log, repeat step 1.
+
+**Hot reload while working on the frontend:** keep `uv run patienos` running, then
+`cd frontend && npm run dev` and open `http://localhost:5173/app/`. Vite forwards
+`/api`, `/start` and `/sessions` to port 7860.
 
 ## Project layout
 
@@ -96,7 +136,7 @@ Why this approach for the MVP:
 
 * **Latency.** Nothing extra runs per turn. A tool call such as `recall_fact(topic)` or a separate classifier would add a model round trip before the patient could start speaking.
 * **Consistency.** The model sees every fact from turn one, so it doesn't contradict a fact it hasn't "unlocked" yet. Rule 7 makes uncovered questions get bland answers ("not that I've noticed"), not new pathology. The dialogue history then keeps those answers fixed.
-* **Granular triggers.** `reveal_when` is written per fact, so authors control difficulty. For example, `sildenafil_last_night` needs a specific question; a general "any medicines?" is not enough.
+* **Granular triggers.** `reveal_when` is written per fact, so authors control difficulty. For example, Sarah's `diet_link` (bloating after bread) needs a specific question about food triggers; a general "what do you eat?" is not enough.
 * **Leak-proof ground truth.** `instructor_only` (diagnosis, vitals, exam, objectives) and each fact's `importance` are **never rendered**. A test checks this.
 * **Cacheable.** The prompt is deterministic per (case, personality), so it is prompt-cached. A 12-character hash (`prompt_id`) is attached to traces, so you can compare prompt versions in Langfuse.
 
@@ -171,7 +211,7 @@ Langfuse v4 is ingest-only over the legacy API, so read traces in the UI or via
 
 ## Authoring a case
 
-Copy `data/cases/acs_chest_pain_template.json`. Write `reveal_when` as the
+Copy `data/cases/sarah_celiac_unclear.json`. Write `reveal_when` as the
 question topics that should unlock each fact. Mark embarrassing facts
 `"sensitivity": "sensitive"`; the shy personality hedges on those the first
 time. Keep the diagnosis and exam findings in `instructor_only`. Validate with
@@ -180,14 +220,14 @@ time. Keep the diagnosis and exam findings in `instructor_only`. Validate with
 ## Not verified yet / known gaps
 
 * **No live end-to-end run yet.** No API keys were available while building. Tests cover the schemas, the prompt and the exact Claude request, using a fake client in the real Pipecat service. The server starts and serves the client UI. The first real voice session is still to do.
-* **On the first live run, check:** `cache_read_input_tokens > 0` from the second turn on (in the `llm` span); voice-to-voice latency in the `turn` spans; that the default Cartesia voice suits a 58-year-old man (otherwise set `voice.cartesia_voice_id` in the case).
+* **On the first live run, check:** `cache_read_input_tokens > 0` from the second turn on (in the `llm` span); voice-to-voice latency in the `turn` spans; that the Cartesia voice suits each patient's age and sex (otherwise set `voice.cartesia_voice_id` in the case).
 * **Refusal fallback.** Sonnet 5.5 can stop with `stop_reason: "refusal"`; Pipecat logs it and the patient says nothing that turn. Anthropic's server-side `fallbacks` parameter can't be passed through Pipecat 1.17, which overwrites the `betas` list. Clinical role-play is unlikely to trigger a refusal.
 * Pipecat 1.17 pins the `anthropic` SDK below 2.x.
 
 ## Ways to improve
 
 **Hidden-fact fidelity**
-1. **Disclosure tracker (high value, no latency cost).** After each turn, run a cheap parallel classifier (for example Claude Haiku 5.5 with structured output) that labels which hidden facts the patient revealed and which question unlocked them. Write the labels to Langfuse as scores. This gives you a debrief ("you missed the sildenafil question") and catches leaks.
+1. **Disclosure tracker (high value, no latency cost).** After each turn, run a cheap parallel classifier (for example Claude Haiku 5.5 with structured output) that labels which hidden facts the patient revealed and which question unlocked them. Write the labels to Langfuse as scores. This gives you a debrief ("you never asked about food triggers") and catches leaks.
 2. **Gated facts.** Keep hidden facts out of the prompt. Before each turn, a fast classifier matches the doctor's question to `reveal_when` and injects only the unlocked facts (as a mid-conversation system message, so the cache prefix survives). Leaks become impossible, at roughly 100–300 ms per turn. A cheaper hybrid runs the classifier on the interim STT transcript, before the turn ends.
 3. **Consistency eval harness.** Script doctor transcripts (good, sloppy, adversarial, "anything else?" probing) for each case × personality. Grade with an LLM judge on: leaks, missed reveals, contradictions, invented facts, broken character. Run it on every prompt or model change.
 4. **Fact memory for improvised details.** Record the uncovered details the patient makes up ("my dog's name is Rex") as session facts, so long sessions stay consistent.

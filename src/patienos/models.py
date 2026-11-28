@@ -49,6 +49,9 @@ class PatientIdentity(_Strict):
     health_literacy: str = Field(
         description="How the patient talks about health, e.g. which medical words they know."
     )
+    background: list[str] = Field(
+        default=[], description="Life story the patient may chat about: family, hobbies, values, fears."
+    )
 
 
 class KnownSymptom(_Strict):
@@ -57,6 +60,7 @@ class KnownSymptom(_Strict):
     id: str
     description: str
     details: str | None = None
+    say_as: str | None = Field(default=None, description="Roughly how the patient puts it.")
 
 
 class PresentingComplaint(_Strict):
@@ -76,6 +80,11 @@ class HiddenFact(_Strict):
     ]
     fact: str
     reveal_when: str = Field(description="Which kinds of doctor questions unlock this fact.")
+    say_as: str | None = Field(default=None, description="Roughly how the patient puts it.")
+    guarded_answer: str | None = Field(
+        default=None,
+        description="What the patient says instead until the doctor has built rapport.",
+    )
     sensitivity: Sensitivity = Sensitivity.normal
     importance: Importance = Importance.relevant  # instructor-only
 
@@ -88,6 +97,7 @@ class InstructorOnly(_Strict):
     vitals: dict[str, str] = {}
     exam_findings: list[str] = []
     learning_objectives: list[str] = []
+    sources: list[str] = []
 
 
 class CaseVoice(_Strict):
@@ -102,11 +112,24 @@ class PatientCase(_Strict):
     title: str
     language: str = "en"
     setting: str
+    student_briefing: str | None = Field(
+        default=None, description="Shown to the student before the talk. Never sent to the patient LLM."
+    )
+    suggested_personality: str | None = Field(
+        default=None, description="Personality used when the session does not pick one."
+    )
     patient: PatientIdentity
     presenting_complaint: PresentingComplaint
     hidden_facts: list[HiddenFact]
     pertinent_negatives: list[str] = []
     knowledge_limits: list[str] = []
+    character: list[str] = Field(
+        default=[], description="Case-specific manner and quirks, e.g. hard of hearing, jokes to hide fear."
+    )
+    situational_behaviour: list[str] = Field(
+        default=[], description="How the patient reacts to what the doctor does (jargon, empathy, bad news...)."
+    )
+    never_says: list[str] = []
     voice: CaseVoice = CaseVoice()
     instructor_only: InstructorOnly
 

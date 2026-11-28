@@ -14,7 +14,12 @@ Run with:  uv run patienos  (then open http://localhost:7860/client)
 
 from __future__ import annotations
 
+import asyncio
+import json
+
 from loguru import logger
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -39,6 +44,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from patienos.config import Settings, get_settings
 from patienos.debrief import run_debrief
+from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
 from patienos.store import ConversationStore, transcript
@@ -65,8 +71,13 @@ def create_services(
 
     pv = session.personality.voice
     tts_kwargs: dict = {
-        # The case can pick a voice that fits the patient's age and sex.
-        "voice": session.case.voice.cartesia_voice_id or settings.cartesia_voice_id,
+        # A voice set in the case wins; otherwise one that matches the patient's sex.
+        "voice": session.case.voice.cartesia_voice_id
+        or (
+            settings.cartesia_female_voice_id
+            if session.case.patient.sex == "female"
+            else settings.cartesia_voice_id
+        ),
     }
     if pv.speed is not None or pv.emotion is not None:
         tts_kwargs["generation_config"] = GenerationConfig(speed=pv.speed, emotion=pv.emotion)
@@ -90,6 +101,64 @@ def persist_transcript(assistant_aggregator, context: LLMContext, store, session
         save()
 
     return save
+
+
+def track_facts(
+    assistant_aggregator, context: LLMContext, tracker: FactTracker, send, save, turn_context=None
+):
+    """After every patient reply, find the facts it revealed and send the fact map.
+
+    Runs in the background so the next turn never waits for the judge. One check
+    at a time, so the unlocked list stays in order. `send` posts an RTVI server
+    message, `save` stores `tracker.saved()`. `turn_context()` returns the current
+    turn's span context: each check is traced under that turn as a `fact_check`
+    evaluator, at WARNING level when the patient volunteered a fact.
+    """
+    lock = asyncio.Lock()
+    tasks: set[asyncio.Task] = set()
+    tracer = trace.get_tracer("patienos.facts")
+
+    async def check(doctor: str, patient: str, earlier: list[dict], parent: SpanContext | None):
+        async with lock:
+            with tracer.start_as_current_span(
+                "fact_check",
+                context=trace.set_span_in_context(NonRecordingSpan(parent)) if parent else None,
+                attributes={
+                    "langfuse.observation.type": "evaluator",
+                    "langfuse.observation.input": json.dumps({"doctor": doctor, "patient": patient}),
+                },
+            ) as span:
+                try:
+                    new = await tracker.update(doctor, patient, earlier)
+                except Exception as e:  # noqa: BLE001 - a failed check must not end the call
+                    logger.exception("Fact check failed")
+                    span.record_exception(e)
+                    span.set_attribute("langfuse.observation.level", "ERROR")
+                    return
+                volunteered = [i for i in new if i in tracker.volunteered]
+                span.set_attribute(
+                    "langfuse.observation.output",
+                    json.dumps([{"id": i, "asked": i not in tracker.volunteered} for i in new]),
+                )
+                span.set_attribute("langfuse.observation.metadata.volunteered", volunteered)
+                if volunteered:  # a leak: the patient said a hidden fact nobody asked for
+                    span.set_attribute("langfuse.observation.level", "WARNING")
+            if new:
+                logger.info(f"Facts revealed: {new} (volunteered: {volunteered})")
+                save(tracker.saved())
+                await send(tracker.message(new))
+
+    @assistant_aggregator.event_handler("on_assistant_turn_stopped")
+    async def on_reply(aggregator, message):
+        earlier, doctor, patient = last_exchange(transcript(context.get_messages()))
+        if patient:
+            # Read now: the turn may have ended by the time the check runs.
+            parent = turn_context() if turn_context else None
+            task = asyncio.create_task(check(doctor, patient, earlier, parent))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+    return tasks
 
 
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
@@ -145,9 +214,23 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
             user_id=session.user_id,
         ),
     )
-    save = persist_transcript(
-        assistant_aggregator, context, ConversationStore(settings.conversations_db), session
-    )
+    store = ConversationStore(settings.conversations_db)
+    save = persist_transcript(assistant_aggregator, context, store, session)
+    tracker = None
+    if settings.facts_tracking:
+        tracker = FactTracker(session.case, create_fact_llm(settings), session.unlocked_facts)
+        track_facts(
+            assistant_aggregator,
+            context,
+            tracker,
+            send=worker.rtvi.send_server_message,
+            save=lambda facts: store.save_facts(session.conversation_id, facts),
+            turn_context=(
+                worker.turn_trace_observer.get_current_turn_context
+                if worker.turn_trace_observer
+                else None
+            ),
+        )
     if worker.turn_tracking_observer:
         worker.add_observer(TypedTurnObserver(worker.turn_tracking_observer))
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
@@ -156,6 +239,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi):
         logger.info("Client ready - waiting for the doctor to start the consultation")
+        if tracker:  # the fact map so far, also after a resume
+            await rtvi.send_server_message(tracker.message())
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):

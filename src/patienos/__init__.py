@@ -32,6 +32,7 @@ def main() -> None:
     # which for a console script is the generated wrapper, not this package.
     sys.modules["__main__"].bot = bot
     app.include_router(router)  # /api/... for the custom frontend, same port as /start
+    _serve_frontend(app)
     run_pipecat()
 
 
@@ -67,3 +68,18 @@ def _add_debrief_routes(settings) -> None:
             # The extraction takes a few seconds after hang-up.
             raise HTTPException(404, "No debrief for this session (yet). Retry in a few seconds.")
         return render_dashboard(report)
+
+
+def _serve_frontend(app) -> None:
+    """Serve the built web app (`frontend/dist`) at /app, on the same port as the API."""
+    from fastapi.staticfiles import StaticFiles
+    from loguru import logger
+
+    from patienos.config import PROJECT_ROOT
+
+    dist = PROJECT_ROOT / "frontend" / "dist"
+    if not (dist / "index.html").is_file():
+        logger.info("Web app not built: run `npm install && npm run build` in frontend/")
+        return
+    app.mount("/app", StaticFiles(directory=dist, html=True), name="app")
+    logger.info("Web app: http://localhost:7860/app/")
