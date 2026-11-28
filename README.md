@@ -46,18 +46,10 @@ POST /start
 
 ## Project layout
 
-| Path | Purpose |
-|---|---|
-| `data/cases/acs_chest_pain_template.json` | Template patient case (crescendo chest pain → NSTE-ACS) |
-| `data/personalities/{chatty,shy}.json` | Two personalities that mix with any case |
-| `src/patienos/models.py` | Pydantic schemas for cases and personalities (strict: typos fail) |
-| `src/patienos/prompts/*.j2` | All prompt text as Jinja templates: `patient_system.j2` (patient system prompt), `claude_cli_transcript.j2` (dialogue wrapper for `LLM_PROVIDER=claude-cli`) |
-| `src/patienos/prompt.py` | Renders the templates; every value is escaped so case text can't break the tags |
-| `src/patienos/llm.py` | Provider-agnostic LLM adapter (registry: `anthropic`, `claude-cli`) |
-| `src/patienos/claude_cli.py` | Dev stopgap client: drives the logged-in `claude` CLI instead of the API |
-| `src/patienos/bot.py` | Pipecat pipeline: STT → LLM → TTS, tracing, session wiring |
-| `src/patienos/tracing.py` | Langfuse via OTLP/HTTP and session attributes |
-| `src/patienos/chat.py` | Text REPL that uses the same prompt and LLM factory |
+`data/` holds patient cases and personalities (JSON), `src/patienos/` the code,
+and `src/patienos/prompts/` all prompt text (Jinja). Every source file, with its
+purpose, guarantees (and the test that enforces each one) and limitations, is
+described in [`docs/source-files.md`](docs/source-files.md).
 
 ## How hidden facts reach the LLM
 

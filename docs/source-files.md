@@ -1,0 +1,338 @@
+# Source files: purpose, guarantees, limitations
+
+What every file in `src/` does, what it promises, and where it stops.
+
+A **guarantee** names the test that enforces it. "Checked by hand" means it was verified
+in a live run but has no automated test. "By design" means it follows from the code
+and nothing checks it.
+
+```
+patienos/
+├── pyproject.toml, uv.lock        dependencies (Python 3.12–3.13, Pipecat 1.17)
+├── .env.example                   every setting, with comments; copy to .env
+├── data/
+│   ├── cases/*.json               patient cases: WHAT is true about the patient
+│   └── personalities/*.json       personalities: HOW the patient talks
+├── src/patienos/
+│   ├── __init__.py, __main__.py   `patienos`: voice server entry point
+│   ├── config.py                  settings from env / .env
+│   ├── models.py                  schemas for cases and personalities
+│   ├── session.py                 case + personality -> system prompt for one session
+│   ├── prompt.py                  renders the Jinja templates
+│   ├── prompts/*.j2               all prompt text
+│   ├── llm.py                     LLM provider registry
+│   ├── claude_cli.py              dev stopgap: LLM through the local `claude` CLI
+│   ├── bot.py                     voice pipeline: STT -> LLM -> TTS
+│   ├── tracing.py                 Langfuse tracing (OpenTelemetry)
+│   └── chat.py                    `patienos-chat`: text-only REPL
+├── tests/                         30 tests, no network (fakes for Claude and the CLI)
+└── docs/source-files.md           this file
+```
+
+Data flow of one session:
+
+```
+/start body or .env defaults ─▶ session.py ─▶ models.py (load + validate JSON)
+                                     │
+                                     ▼
+                       prompt.py + prompts/patient_system.j2 ─▶ system prompt + prompt_id
+                                     │
+                                     ▼
+            llm.py (anthropic | openai | claude-cli) ─▶ Pipecat LLMService
+                                     │
+          bot.py: mic ─▶ Deepgram ─▶ user aggregator ─▶ LLM ─▶ Cartesia ─▶ speaker
+          chat.py: keyboard ─▶ LLM.run_inference ─▶ screen
+                                     │
+                                     ▼
+                         tracing.py ─▶ Langfuse (one trace per consultation)
+```
+
+---
+
+## `__init__.py` / `__main__.py`: voice server entry point
+
+**Purpose.** `uv run patienos` (or `python -m patienos`) loads `.env`, checks the
+configuration, then starts Pipecat's development runner: WebRTC plus the prebuilt
+browser client at `http://localhost:7860/client`.
+
+**Guarantees**
+- Missing or bad configuration stops startup with `patienos: cannot start: <reason>`
+  before the server listens. This covers a missing Deepgram, Cartesia or LLM key, an
+  unknown `LLM_PROVIDER`, a missing `claude` CLI, and a missing default case or
+  personality file. It works by building the real services once, so no check is
+  duplicated. *Checked by hand.*
+
+**Limitations**
+- Importing Pipecat's runner reloads `.env` with `override=True`. For the voice server,
+  `.env` therefore always wins over shell variables
+  (`LLM_PROVIDER=x uv run patienos` has no effect).
+- The runner sets logging to DEBUG, so the **system prompt, hidden facts included, is
+  printed to the server console**. That console is for developers only.
+- The startup check only covers the *default* case and personality. A bad `case_id`
+  sent per session fails at connect time (see `bot.py`).
+- Keys are checked for presence, not validity. A wrong key fails on the first call.
+
+## `config.py`: settings
+
+**Purpose.** One `Settings` object (pydantic-settings) read from environment variables
+and `.env`: LLM provider and model, speech keys, content defaults, Langfuse.
+
+**Guarantees**
+- Typed values with documented defaults. Unknown variables are ignored. *By design.*
+- `get_settings()` is built once per process (cached). *By design.*
+
+**Limitations**
+- `env_file=".env"` is relative to the working directory. The entry points call
+  `load_dotenv()`, which searches upward, so `uv run` from the project root works.
+- Because of the cache, changes to `.env` need a restart.
+- Values like `LLM_EFFORT` and `LLM_THINKING` are not validated. The API rejects bad
+  values at call time.
+- `LLM_BASE_URL` defaults to Anthropic's OpenAI-compatible endpoint (a marked
+  `shortcut:`), not to OpenAI.
+
+## `models.py`: case and personality schemas
+
+**Purpose.** Pydantic models for the two content inputs. A `PatientCase` holds the
+identity, presenting complaint, hidden facts (each with `reveal_when` and
+`sensitivity`), pertinent negatives, knowledge limits, voice and `instructor_only`
+ground truth. A `Personality` holds speech style, answer length, how it treats
+sensitive facts, example lines and TTS hints. `resolve()` maps an id to a JSON file.
+
+**Guarantees**
+- Typos in JSON fail loudly (`extra="forbid"`), and symptom and fact ids must be
+  unique. *test_schema_rejects_typos_and_duplicate_ids*
+- Every file in `data/` validates. *test_all_data_files_validate*
+- Ids can't escape the data folder (`../`, `/`, `.`), and a missing id lists the
+  available ones. *test_resolve_rejects_path_traversal*
+- Personalities don't contain case facts, so any personality fits any case.
+  *test_personalities_are_case_neutral*
+
+**Limitations**
+- `category`, `importance` and `instructor_only` are stored but no code reads them
+  yet. They are meant for a future debrief or scoring feature.
+- `reveal_when` is free text. Whether a question "matches" is decided by the LLM, not
+  by code.
+- Only `schema_version: "1.0"`. No migrations, and no published JSON Schema for
+  authors.
+
+## `session.py`: one session's content
+
+**Purpose.** Turns `(case_id, personality_id, user_id)` into a `PatientSession`:
+loaded models, rendered system prompt, and `prompt_id` (a 12-character hash).
+`session_from_body()` reads these from the runner's `/start` body.
+
+**Guarantees**
+- A missing or non-dict body falls back to the `.env` defaults.
+  *test_session_from_runner_body*
+- Bad ids raise (`ValueError` or `FileNotFoundError`) instead of loading something
+  else. *test_resolve_rejects_path_traversal*
+
+**Limitations**
+- JSON files are read from disk for every session (no cache). That's fine at the
+  expected load of a few sessions.
+- `user_id` comes from the client unchecked and goes into traces as-is.
+
+## `prompt.py` + `prompts/*.j2`: all prompt text
+
+**Purpose.** All prompt text lives in Jinja templates. `prompt.py` only renders them.
+- `patient_system.j2` is the patient's system prompt. Its labeled sections are
+  `<presenting_complaint>`, `<hidden_facts>`, `<pertinent_negatives>`,
+  `<knowledge_limits>`, `<disclosure_rules>`, `<personality>` and
+  `<voice_output_rules>`. The README explains why it is one prompt.
+- `claude_cli_transcript.j2` wraps the dialogue for `LLM_PROVIDER=claude-cli`.
+
+**Guarantees**
+- `instructor_only` (diagnosis, vitals, exam, objectives) and each fact's `importance`
+  never reach the prompt. *test_instructor_only_never_reaches_prompt*
+- Each fact appears in its own section only, and hidden-fact text appears nowhere
+  else. *test_every_fact_lands_in_the_right_section,
+  test_hidden_fact_content_does_not_leak_outside_hidden_section*
+- Changing the personality changes only the `<personality>` section.
+  *test_personality_only_changes_personality_section*
+- The same case and personality always give the same prompt, so it can be cached and
+  `prompt_id` is stable. *test_prompt_is_deterministic*
+- Case text can't open or close tags: every `{{ value }}` is escaped (`& < >`).
+  *test_case_text_cannot_inject_tags*
+- A misspelled template variable raises an error instead of rendering as empty
+  (`StrictUndefined`). *By design.*
+
+**Limitations**
+- **The model sees every hidden fact from turn one.** Hiding them until asked relies
+  only on the prompt rules, so the model can still volunteer one. The README lists
+  stronger options (gated facts, a disclosure tracker).
+- Any template edit, even whitespace, changes `prompt_id`, which is intended. Compare
+  prompt versions in Langfuse by `prompt_id`.
+- Templates load from the package folder. They can't be swapped at runtime and
+  aren't managed in Langfuse.
+- Escaping is HTML-style (`&amp;`), so an `&` in case text reaches the model as
+  `&amp;`.
+
+## `llm.py`: LLM providers
+
+**Purpose.** `create_llm_service(settings, system_prompt)` returns a stock Pipecat
+`LLMService` for `LLM_PROVIDER`. Streaming, interruptions, metrics and `llm` spans
+come from Pipecat.
+
+| Provider | Backend | Needs |
+|---|---|---|
+| `anthropic` | Claude API (`AnthropicLLMService`) | `ANTHROPIC_API_KEY` |
+| `openai` | Any OpenAI-compatible Chat Completions API | `LLM_API_KEY`, `LLM_BASE_URL` |
+| `claude-cli` | Local `claude` CLI on the claude.ai plan (see `claude_cli.py`) | logged-in `claude` |
+
+It also makes each traced `llm` call show the system prompt before the dialogue.
+
+**Guarantees**
+- The Anthropic request is pinned down. It streams, uses `thinking: between_tools`
+  and `effort: low`, never sends `temperature`/`top_p`, and puts `cache_control` on
+  the system prompt. Tokens leave as separate text frames, so TTS can start early.
+  *test_sonnet_request_and_token_streaming*
+- Settings flow from config into the service.
+  *test_services_construct_with_requested_llm_settings*
+- `openai` uses `LLM_BASE_URL`, the model and the system prompt.
+  *test_openai_compatible_provider_points_at_base_url*
+- An unknown provider raises with the list of available ones.
+  *test_unknown_provider_is_rejected*
+- Traced input is the system prompt followed by the dialogue so far, with exactly one
+  system message for both providers. *test_typed_turns_nest_under_one_conversation*
+
+**Limitations**
+- `openai`: no prompt caching, and `LLM_EFFORT`/`LLM_THINKING` are not applied.
+- Anthropic's server-side refusal `fallbacks` can't be passed, because Pipecat 1.17
+  overwrites `betas`. After a refusal the patient says nothing that turn.
+- Pipecat 1.17 pins the `anthropic` SDK below 2.x.
+- The system-prompt tracing works by replacing a method on Pipecat's adapter instance
+  (`get_messages_for_logging`). If Pipecat renames it, the tracing test fails.
+
+## `claude_cli.py`: dev stopgap through the `claude` CLI
+
+**Purpose.** Lets the app run on a personal claude.ai plan before an API key exists.
+`ClaudeCLIClient` stands in for the Anthropic SDK client inside the normal Pipecat
+service. Each LLM call runs one headless `claude -p` with no tools, MCP servers,
+settings, slash commands or session persistence, in an empty folder. The CLI's raw
+stream events go to Pipecat as if they came from the SDK.
+
+**Guarantees**
+- Streamed tokens arrive as Pipecat text frames, and the system prompt, model and
+  effort reach the CLI. *test_streams_cli_tokens_through_pipecat*
+- `ANTHROPIC_API_KEY` is removed from the CLI's environment, so it always uses the
+  plan login. *test_streams_cli_tokens_through_pipecat*
+- An interrupted or cancelled turn kills the CLI process, so nothing keeps using plan
+  quota. *test_interrupted_stream_kills_cli*
+- CLI failures (for example "Not logged in") raise `ClaudeCLIError` with the reason.
+  *test_cli_error_is_raised*
+- A missing CLI is reported at startup. *test_missing_cli_is_reported*
+- Earlier turns are sent as a transcript, with the latest doctor line last.
+  *test_history_is_rendered_as_transcript*
+
+**Limitations**
+- **For local development only.** It uses one person's plan login and limits; don't
+  deploy it for other users.
+- Each turn starts a process, adding about 0.2–2 s, so it's too slow for real voice
+  latency.
+- Each call is stateless (a transcript, not `--resume`), so the dialogue is never
+  prompt-cached.
+- The CLI adds about 600 tokens of its own context (environment and account info)
+  that the patient can see.
+- `max_tokens` and `thinking` have no CLI equivalent and are ignored.
+- One temp folder per session is never deleted.
+- It depends on Claude Code CLI flags (`--tools ""`, `--setting-sources ""`,
+  `--system-prompt-file`, ...) that may change between versions.
+
+## `bot.py`: voice pipeline
+
+**Purpose.** One Pipecat pipeline per browser session:
+`transport in → Deepgram STT → user aggregator (Silero VAD) → LLM → Cartesia TTS →
+transport out → assistant aggregator`. Every stage streams, and if the doctor talks
+over the patient, the pending reply is cancelled. It also wires tracing (session
+attributes on the root span, typed turns).
+
+**Guarantees**
+- A session that fails to start, for example with an unknown `case_id`, is logged and
+  its WebRTC call closed, so the browser doesn't hang.
+  *test_failed_session_closes_the_webrtc_call*
+- The case can choose a TTS voice (`voice.cartesia_voice_id`), and the personality can
+  set TTS speed and emotion. *By design.*
+
+**Limitations**
+- **No automated end-to-end voice test**, and spoken sessions (STT spans) have not been
+  traced live yet. Only typed sessions in the browser client have.
+- Deepgram and Cartesia are hard-wired; only the LLM is pluggable.
+- Only the `webrtc` transport is configured.
+- VAD and turn-end settings are Pipecat defaults and haven't been tuned for latency.
+- The doctor must speak first. The patient never opens the conversation.
+
+## `tracing.py`: Langfuse
+
+**Purpose.** Sends Pipecat's OpenTelemetry spans to Langfuse over OTLP/HTTP. One
+consultation is one trace, drawn as a graph:
+
+```
+conversation (agent)   session id, user id, tags case:/personality:, metadata prompt_id
+└── turn (chain)       one per doctor message, spoken or typed
+    ├── stt            generation
+    ├── llm            generation: input = system prompt + dialogue, output, tokens, TTFB
+    └── tts            generation
+```
+
+**Guarantees**
+- One trace per consultation, with every `llm` call under its own `turn` and turns
+  under `conversation`, including for **typed** messages (Pipecat alone only starts
+  turns on speech). It fails without `TypedTurnObserver`.
+  *test_typed_turns_nest_under_one_conversation*
+- The root span uses Langfuse's attribute keys (`langfuse.session.id`, tags,
+  metadata). *test_tracing_attributes_use_langfuse_keys*
+- `conversation` and `turn` are typed `agent` and `chain`, which turns on Langfuse's
+  graph view. *test_typed_turns_nest_under_one_conversation*
+- FastAPI's own per-request HTTP spans are dropped, so they don't appear as extra
+  traces. *Checked by hand.*
+- Without Langfuse keys (and without `TRACING_CONSOLE`), tracing is off and nothing is
+  sent. *By design.*
+
+**Limitations**
+- **Traces contain the full system prompt, hidden facts included.** Don't give
+  trainees access to the Langfuse project.
+- Turn boundaries come from Pipecat's turn tracker: a turn ends 2.5 s after the
+  patient stops speaking. A second typed message sent before the patient starts
+  answering joins the same turn.
+- Set up once per process: changing the Langfuse host or keys needs a restart.
+- The FastAPI filter applies only to the Langfuse exporter. `TRACING_CONSOLE` still
+  prints HTTP spans.
+- Langfuse v4 has no legacy read API. Read traces in the UI or through
+  `/api/public/v2/observations`.
+
+## `chat.py`: text REPL
+
+**Purpose.** `uv run patienos-chat [--case ...] [--personality ...]` is a text-only
+chat with the patient. It uses the same session, prompt and LLM factory as the voice
+bot and needs only an LLM backend. Commands: `/prompt`, `/reset`, `/quit`.
+
+**Guarantees**
+- Logging is at INFO level, so the hidden facts are not printed at startup.
+  *Checked by hand.*
+- Traces have the same shape as voice (`conversation → turn → llm`, with the system
+  prompt in the input) and are flushed on exit, so the last turn isn't lost.
+  *Checked by hand.*
+- An LLM error is shown and the doctor's last line is dropped, so the session keeps
+  going. *By design.*
+- Shell variables override `.env` (unlike the voice server). *Checked by hand.*
+
+**Limitations**
+- `/prompt` prints the full prompt, hidden facts included. It's a developer tool;
+  don't give the REPL to trainees.
+- It uses `run_inference` (no streaming). Its `llm` spans have no token usage or TTFB.
+- `/reset` clears the dialogue but stays in the same trace and session.
+- Transcripts are not saved anywhere except the trace.
+
+---
+
+## Tests
+
+| File | Covers |
+|---|---|
+| `test_patient.py` | schemas, data files, prompt rendering and leak checks, sessions, service settings, provider errors, tracing keys, failed-session cleanup |
+| `test_llm_stream.py` | the exact Claude request and token streaming (fake SDK client); the `openai` provider |
+| `test_claude_cli.py` | the `claude-cli` provider against a fake `claude` script that replays a real captured stream (`fixtures/claude_cli_stream.jsonl`) |
+| `test_tracing_graph.py` | trace shape with a real Pipecat worker and an in-memory span exporter |
+
+Nothing in the tests calls a real API, the real CLI or Langfuse. Run them with
+`uv run pytest`.
