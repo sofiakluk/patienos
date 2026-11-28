@@ -40,24 +40,30 @@ def api(settings):
 
 def test_listings_show_no_instructor_or_hidden_data(api):
     cases = api.get("/api/cases").json()
-    assert [c["case_id"] for c in cases] == ["acs_chest_pain_template"]
-    preview = cases[0]
-    assert set(preview) == {
-        "case_id", "title", "language", "patient", "chief_complaint",
-        "opening_statement", "setting", "fact_count",
-    }  # fmt: skip
-    case = load_case(get_settings().cases_dir / "acs_chest_pain_template.json")
-    assert preview["patient"]["name"] == case.patient.name
-    assert preview["fact_count"] == len(case.presenting_complaint.known_symptoms) + len(
-        case.hidden_facts
-    )
+    cases_dir = get_settings().cases_dir
+    assert [c["case_id"] for c in cases] == sorted(p.stem for p in cases_dir.glob("*.json"))
     text = json.dumps(cases).lower()
+    for preview in cases:
+        assert set(preview) == {
+            "case_id", "title", "language", "patient", "chief_complaint",
+            "opening_statement", "setting", "fact_count",
+        }  # fmt: skip
+        case = load_case(cases_dir / f"{preview['case_id']}.json")
+        assert preview["patient"]["name"] == case.patient.name
+        assert preview["fact_count"] == len(case.presenting_complaint.known_symptoms) + len(
+            case.hidden_facts
+        )
+        io = case.instructor_only
+        for secret in [io.diagnosis, *io.learning_objectives, *io.sources]:
+            assert secret.lower() not in text, secret[:60]
+        for fact in case.hidden_facts:  # hidden facts appear only once the patient says them
+            assert fact.fact.lower() not in text, fact.id
     for secret in ("acute coronary", "nstemi", "sildenafil", "instructor"):
         assert secret not in text
-    for fact in case.hidden_facts:  # hidden facts appear only once the patient says them
-        assert fact.fact.lower() not in text
     assert [p["personality_id"] for p in api.get("/api/personalities").json()] == [
         "chatty",
+        "distrustful",
+        "overly_positive",
         "shy",
     ]
 
@@ -164,3 +170,13 @@ async def test_pipeline_saves_each_reply_when_resuming(settings):
     ]
     await worker.queue_frames([EndFrame()])
     await asyncio.wait_for(run, 5)
+
+
+def test_new_conversation_uses_the_cases_suggested_personality(api):
+    walter = api.post("/api/conversations", json={"case_id": "walter_pancreatic_bad_news"}).json()
+    assert walter["personality_id"] == "overly_positive"
+    chosen = api.post(
+        "/api/conversations",
+        json={"case_id": "walter_pancreatic_bad_news", "personality_id": "shy"},
+    ).json()
+    assert chosen["personality_id"] == "shy"

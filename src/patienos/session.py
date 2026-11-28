@@ -42,7 +42,10 @@ def build_session(
 ) -> PatientSession:
     case = load_case(resolve(settings.cases_dir, case_id or settings.default_case))
     personality = load_personality(
-        resolve(settings.personalities_dir, personality_id or settings.default_personality)
+        resolve(
+            settings.personalities_dir,
+            personality_id or case.suggested_personality or settings.default_personality,
+        )
     )
     prompt = build_system_prompt(case, personality)
     return PatientSession(
@@ -63,8 +66,11 @@ def start_conversation(
 ) -> dict:
     """Validate the case and personality, then store a new, empty conversation."""
     case_id = case_id or settings.default_case
-    personality_id = personality_id or settings.default_personality
     session = build_session(settings, case_id, personality_id, user_id)  # raises on bad ids
+    # Same fallback as build_session, so the stored id is the personality actually used.
+    personality_id = (
+        personality_id or session.case.suggested_personality or settings.default_personality
+    )
     return store.create(
         case_id=case_id, personality_id=personality_id, prompt_id=session.prompt_id, user_id=user_id
     )
