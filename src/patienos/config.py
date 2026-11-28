@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     tracing_console: bool = False  # also print spans to stdout
 
+    # --- Safeguarding (zero-latency parallel classifier) ---
+    safeguard_enabled: bool = True
+    safeguard_model: str = "claude-haiku-5-5"
+    safeguard_timeout_s: float = 4.0
+
 
 @lru_cache
 def get_settings() -> Settings:

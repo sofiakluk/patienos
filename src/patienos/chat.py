@@ -32,6 +32,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from patienos.config import get_settings
 from patienos.debrief import run_debrief
 from patienos.llm import create_llm_service
+from patienos.safeguard import create_safeguard
 from patienos.session import build_session
 from patienos.tracing import init_tracing, session_attributes
 
@@ -40,6 +41,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
     settings = get_settings()
     session = build_session(settings, case_id, personality_id)
     llm = create_llm_service(settings, session.system_prompt)
+    safeguard = create_safeguard(settings, session.case, session.personality, f"chat-{uuid.uuid4()}")
     tracing = init_tracing(settings)
     session_id = f"chat-{uuid.uuid4()}"
     tracer = trace.get_tracer("patienos.chat")
@@ -48,7 +50,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
         f"Case: {session.case.title} | Personality: {session.personality.name} "
         f"| prompt {session.prompt_id} | LLM {settings.llm_provider}:{settings.llm_model}"
         f"{f' | session {session_id}' if tracing else ''}\n"
-        "You are the doctor. Type /quit to exit.\n"
+        "You are the doctor. Type /flags to see flagged questions, /quit to exit.\n"
     )
     with tracer.start_as_current_span(
         "conversation",
@@ -59,9 +61,9 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
             prompt_id=session.prompt_id,
             user_id=None,
         ),
-    ):
+    ) as conv_span:
         try:
-            context = await _repl(llm, session, tracer, settings.llm_model, session_id)
+            context = await _repl(llm, safeguard, session, tracer, settings.llm_model, session_id)
         finally:
             if tracing:
                 # The batch exporter would drop unsent spans when the process exits.
@@ -76,10 +78,14 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 context.get_messages(),
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
+                trace_parent=trace.set_span_in_context(conv_span),
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
             print(f"(debrief failed: {e})")
             return
+        finally:
+            if tracing:
+                trace.get_tracer_provider().force_flush()  # the debrief spans, before exit
         if report:
             o = report.overall
             per = ", ".join(
@@ -90,7 +96,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
             webbrowser.open(path.as_uri())
 
 
-async def _repl(llm, session, tracer, model: str, session_id: str) -> LLMContext:
+async def _repl(llm, safeguard, session, tracer, model: str, session_id: str) -> LLMContext:
     context = LLMContext()
     turn = 0
     while True:
@@ -109,9 +115,31 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> LLMContext
             context = LLMContext()
             print("(conversation reset)")
             continue
+        if text == "/flags":
+            if safeguard:
+                summary = safeguard.summary()
+                print(f"\n--- Safeguard Flags ({summary['total_flags']} total) ---")
+                if summary['total_flags'] == 0:
+                    print("No flags recorded.")
+                else:
+                    for flag in summary['flagged_questions']:
+                        print(f"Turn {flag['turn']}: [{flag['category']}] {flag['reason']}")
+                        print(f"  Question: \"{flag['question']}\"")
+                print()
+            else:
+                print("(Safeguarding is disabled)\n")
+            continue
 
         turn += 1
         context.add_message({"role": "user", "content": text})
+
+        # Run LLM and safeguard in parallel (same as voice bot behavior)
+        classify_task = None
+        if safeguard:
+            classify_task = asyncio.create_task(
+                safeguard.classify(text, context.get_messages()[:-1], turn)
+            )
+
         # Same shape as the voice bot: turn -> llm.
         with (
             tracer.start_as_current_span(
@@ -137,8 +165,19 @@ async def _repl(llm, session, tracer, model: str, session_id: str) -> LLMContext
                 print(f"(LLM error: {e})\n")
                 continue
             span.set_attribute("langfuse.observation.output", reply)
+
         context.add_message({"role": "assistant", "content": reply})
         print(f"patient> {reply}\n")
+
+        # Wait for classification to finish and show flag if any
+        if classify_task:
+            try:
+                flag = await classify_task
+                if flag and flag.category.value != "ok":
+                    print(f"[flag: {flag.category.value}, {flag.reason}]")
+            except Exception:  # noqa: BLE001
+                pass
+        print()
     return context
 
 
