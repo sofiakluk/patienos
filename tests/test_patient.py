@@ -192,3 +192,13 @@ async def test_failed_session_closes_the_webrtc_call(monkeypatch):
     args = SimpleNamespace(body={"case_id": "no_such_case"}, webrtc_connection=Conn())
     await bot_module.bot(args)
     assert closed == [True]
+
+
+@pytest.mark.parametrize("path", sorted(SETTINGS.cases_dir.glob("*.json")), ids=lambda p: p.stem)
+def test_no_case_leaks_instructor_text_or_briefing(path):
+    case = load_case(path)
+    pid = case.suggested_personality or SETTINGS.default_personality
+    prompt = build_system_prompt(case, load_personality(resolve(SETTINGS.personalities_dir, pid)))
+    io = case.instructor_only
+    for text in [io.diagnosis, *io.learning_objectives, *io.sources, case.student_briefing or "\0"]:
+        assert text not in prompt, text[:60]

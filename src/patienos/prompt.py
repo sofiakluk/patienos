@@ -33,7 +33,9 @@ _DISCLOSURE_RULES = """\
 the doctor asks what brought you in or asks about them.
 2. Things in <hidden_facts> are true and you know them, but you never bring them up \
 on your own. Reveal a hidden fact only when the doctor's question matches its \
-<reveal_when>. Reveal only the facts the question matches, not related ones.
+<reveal_when>. Reveal only the facts the question matches, not related ones. \
+If a fact or symptom has <say_as> or "How you put it", say it roughly like that, \
+in your own words for the moment, never word for word every time.
 3. Broad prompts such as "anything else?" or "tell me more" do not unlock a hidden \
 fact unless its <reveal_when> says so. Answer them with more detail about the \
 presenting complaint or say there is nothing else you can think of.
@@ -86,6 +88,7 @@ def _identity(case: PatientCase) -> str:
     if p.living_situation:
         lines.append(f"Living situation: {p.living_situation}")
     lines.append(f"How you talk about health: {p.health_literacy}")
+    lines += [f"About your life: {b}" for b in p.background]
     return "<patient_identity>\n" + "\n".join(_x(line) for line in lines) + "\n</patient_identity>"
 
 
@@ -101,6 +104,8 @@ def _presenting(case: PatientCase) -> str:
         parts.append(_x(s.description))
         if s.details:
             parts.append(f"Details you can give when asked: {_x(s.details)}")
+        if s.say_as:
+            parts.append(f'How you put it, roughly: "{_x(s.say_as)}"')
         parts.append("</symptom>")
     parts.append("</presenting_complaint>")
     return "\n".join(parts)
@@ -116,6 +121,15 @@ def _hidden(case: PatientCase) -> str:
         parts.append(f'<fact id="{_x(f.id)}" sensitivity="{f.sensitivity.value}">')
         parts.append(f"<content>{_x(f.fact)}</content>")
         parts.append(f"<reveal_when>{_x(f.reveal_when)}</reveal_when>")
+        if f.say_as:
+            parts.append(f"<say_as>{_x(f.say_as)}</say_as>")
+        if f.guarded_answer:
+            # ponytail: rapport is judged by the LLM from the dialogue; no trust score yet.
+            parts.append(
+                "<guarded_answer>Until the doctor has built some rapport (introduced themselves, "
+                "shown empathy or explained why they ask), say only this instead: "
+                f"{_x(f.guarded_answer)}</guarded_answer>"
+            )
         parts.append("</fact>")
     parts.append("</hidden_facts>")
     return "\n".join(parts)
@@ -138,6 +152,10 @@ def _personality(p: Personality) -> str:
     return "\n".join(parts)
 
 
+def _optional_list(tag: str, intro: str, items: list[str]) -> list[str]:
+    return [f"<{tag}>\n{intro}:\n{_bullets(items)}\n</{tag}>"] if items else []
+
+
 def build_system_prompt(case: PatientCase, personality: Personality) -> str:
     sections = [
         _ROLE,
@@ -148,6 +166,9 @@ def build_system_prompt(case: PatientCase, personality: Personality) -> str:
         _hidden(case),
         "<pertinent_negatives>\n" + _bullets(case.pertinent_negatives) + "\n</pertinent_negatives>",
         "<knowledge_limits>\n" + _bullets(case.knowledge_limits) + "\n</knowledge_limits>",
+        *_optional_list("character", "Your manner, quirks and the way you come across", case.character),
+        *_optional_list("situational_behaviour", "How you react to what the doctor does", case.situational_behaviour),
+        *_optional_list("never_say", "Things you never say", case.never_says),
         _DISCLOSURE_RULES,
         _personality(personality),
         _VOICE_RULES,

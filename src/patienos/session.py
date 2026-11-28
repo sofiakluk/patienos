@@ -33,7 +33,10 @@ def build_session(
 ) -> PatientSession:
     case = load_case(resolve(settings.cases_dir, case_id or settings.default_case))
     personality = load_personality(
-        resolve(settings.personalities_dir, personality_id or settings.default_personality)
+        resolve(
+            settings.personalities_dir,
+            personality_id or case.suggested_personality or settings.default_personality,
+        )
     )
     prompt = build_system_prompt(case, personality)
     return PatientSession(
