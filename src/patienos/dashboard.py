@@ -113,9 +113,22 @@ background:var(--seg,var(--line))}
 .facts{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:20px}
 .panel{padding:20px;display:flex;flex-direction:column;gap:14px}
 .panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+/* Fact groups and facts open and close (<details>): critical open, the rest closed. */
+details.fx>summary{list-style:none;cursor:pointer}
+details.fx>summary::-webkit-details-marker{display:none}
+.fx-chev{display:inline-flex;flex-shrink:0;transition:transform .15s}
+details.fx[open]>summary .fx-chev{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.fx-chev{transition:none}}
+.panel.fold{padding:0;display:block}
+.fold>details>summary{display:flex;align-items:center;gap:10px;padding:20px}
+.fold>details>summary .title-sm{flex-grow:1}
+.fold .fx-chev{color:var(--ink)}
+.fold .fact-list{padding:0 20px 20px}
 .fact-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.fact{padding:12px 14px;border-radius:10px;display:flex;flex-direction:column;gap:8px;
-background:var(--surface);border:1.5px solid var(--line)}
+.fact{border-radius:10px;background:var(--surface);border:1.5px solid var(--line)}
+.fact>details>summary{padding:12px 14px}
+.fact .fx-chev{color:var(--muted);margin-top:1px}
+.fact-more{display:flex;flex-direction:column;gap:8px;padding:0 14px 12px}
 .fact.is-found{background:var(--blue-tint);border-color:var(--blue-tint)}
 .fact.is-volunteered{background:var(--bg);border:1.5px dashed var(--line)}
 .fact.is-missed{border-color:#f4c3bd}
@@ -164,6 +177,8 @@ background:var(--surface);border:1.5px solid var(--line);color:inherit;text-deco
 .session-row-text{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .session-row-name{font-size:16px;font-weight:600}
 .footnote{margin:0;font-size:13px;color:var(--muted)}
+/* Below <main>, which grows, so it sits at the bottom of the page however short the content. */
+.page-foot{width:100%;max-width:1280px;margin:0 auto;padding:16px clamp(16px,4vw,40px);line-height:1.45}
 .feel-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
 .feel-head p{margin:4px 0 0}
 .feel-legend{display:flex;flex-wrap:wrap;gap:6px}
@@ -220,7 +235,7 @@ font-variant-numeric:tabular-nums}
 .skel{display:block;height:12px;border-radius:6px;
 background:linear-gradient(90deg,var(--fill) 30%,#dde4f6 50%,var(--fill) 70%) 0 0/300% 100%}
 .ring-list .skel{width:34px;height:18px;align-self:center}
-.skel-fact{flex-direction:row;align-items:flex-start;gap:10px}
+.skel-fact{display:flex;align-items:flex-start;gap:10px;padding:12px 14px}
 .skel-fact>.skel{width:18px;height:18px;border-radius:50%;flex-shrink:0}
 .skel-fact div{flex-grow:1;display:flex;flex-direction:column;gap:8px;padding:3px 0}
 .skel-fact div .skel+.skel{width:38%;height:9px}
@@ -413,6 +428,15 @@ _CHEVRON = (
 )
 
 
+def _chev(size: int) -> str:
+    """The open/close arrow of a <details> summary; turns down when open (see .fx-chev)."""
+    return (
+        f'<span class="fx-chev"><svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+        'aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>'
+    )
+
+
 def _page(title: str, body: str, head_extra: str = "") -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -420,7 +444,7 @@ def _page(title: str, body: str, head_extra: str = "") -> str:
 <title>{escape(title)} · PatienOS</title>{head_extra}{_FONTS}<style>{_CSS}</style></head>
 <body><div class="page">
 <header class="topbar"><div class="topbar-inner">
-<a class="brand" href="{APP_URL}">{_LOGO}<span class="brand-name">PatienOS</span></a>
+<a class="brand" href="{APP_URL}">{_LOGO}<span class="brand-name">PATIENOS</span></a>
 <a class="btn-dark" href="{APP_URL}">Back to cases</a>
 </div></header>
 {body}
@@ -564,10 +588,13 @@ def _fact(r: FactResult, delay: float = 0) -> str:
     else:
         state, icon, badge = "is-found", _CHECK, ""
     category = CATEGORY_LABELS.get(r.category, r.category)
+    # Closed, a fact is one line (icon, text, category, badge); open, it shows the evidence.
     parts = [
-        f'<li class="fact {state} rise" style="--d:{delay:.2f}s"><div class="fact-top"><span class="fact-icon">{icon}</span>',
-        f'<div class="fact-body"><p class="fact-text">{escape(r.fact)}</p>',
-        f'<span class="fact-cat">{escape(category)}</span></div>{badge}</div>',
+        f'<li class="fact {state} rise" style="--d:{delay:.2f}s"><details class="fx">'
+        f'<summary class="fact-top"><span class="fact-icon">{icon}</span>',
+        f'<span class="fact-body"><span class="fact-text">{escape(r.fact)}</span>',
+        f'<span class="fact-cat">{escape(category)}</span></span>{badge}{_chev(18)}</summary>',
+        '<div class="fact-more">',
     ]
     if r.uncovered:
         if volunteered:
@@ -589,7 +616,7 @@ def _fact(r: FactResult, delay: float = 0) -> str:
         parts.append(f'<p class="hint"><b>How to uncover it:</b> {escape(r.reveal_when)}</p>')
     if r.rationale:
         parts.append(f'<p class="why">{escape(r.rationale)}</p>')
-    parts.append("</li>")
+    parts.append("</div></details></li>")
     return "\n".join(parts)
 
 
@@ -718,13 +745,16 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
         # Missed first: that's what the student needs to learn from.
         group.sort(key=lambda r: r.uncovered)
         t = report.by_importance[imp]
-        items = "\n".join(_fact(r, 0.35 + min(i, 8) * 0.12) for i, r in enumerate(group))
+        # Critical facts start open; the other groups start closed, their count still visible.
+        is_open = " open" if imp == Importance.critical else ""
+        start, step = (0.35, 0.12) if is_open else (0, 0.04)
+        items = "\n".join(_fact(r, start + min(i, 8) * step) for i, r in enumerate(group))
         panels.append(
-            f'<section class="card panel rise" data-reveal="150" aria-labelledby="h-{imp.value}">'
-            f'<div class="panel-head"><h2 id="h-{imp.value}" class="title-sm">'
-            f"{_LABELS[imp]} facts</h2>"
-            f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></div>'
-            f'<ul class="fact-list">{items}</ul></section>'
+            f'<section class="card panel fold rise" data-reveal="150" aria-labelledby="h-{imp.value}">'
+            f'<details class="fx"{is_open}><summary>{_chev(20)}'
+            f'<h2 id="h-{imp.value}" class="title-sm">{_LABELS[imp]} facts</h2>'
+            f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></summary>'
+            f'<ul class="fact-list">{items}</ul></details></section>'
         )
     if report.status != "ready":
         panels.append(_waiting(report))
@@ -789,9 +819,8 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
 <ol class="transcript">{transcript}</ol>
 </section>
 </div>
-
-<p class="footnote" id="foot" data-live>{judged}Session {escape(report.session_id)}.</p>
 </main>
+<p class="footnote page-foot" id="foot" data-live>{judged}Session {escape(report.session_id)}.</p>
 <script>{_JS}</script>"""
     return _page("Session debrief", body)
 

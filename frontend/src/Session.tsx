@@ -15,6 +15,10 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
   const [draft, setDraft] = useState("");
   const elapsed = useElapsed(c.status === "ready");
   const turns = c.messages.filter((m) => m.role === "doctor").length;
+  // The backend only writes a debrief once the patient has said something
+  // (run_debrief skips a conversation without a patient turn), so only then is
+  // there a debrief to open; otherwise its page would say "preparing" forever.
+  const hasDebrief = c.messages.some((m) => m.role === "patient" && m.text.trim() !== "");
   const live = c.status === "ready";
 
   const transcriptEnd = useRef<HTMLLIElement | null>(null);
@@ -31,8 +35,8 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
   }
 
   // Ending goes straight to the debrief, which shows "being prepared" and reloads
-  // itself until the report is ready. With no doctor turn there is nothing to
-  // grade (no report is ever written), so it goes back to the cases instead.
+  // itself until the report is ready. Before the patient has replied there is
+  // nothing to grade (no report is ever written), so it goes back to the cases instead.
   // After an error or a server-side hang-up, the same button leads back to the cases.
   async function endOrLeave() {
     if (c.status === "ended" || c.status === "error") {
@@ -40,7 +44,7 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
       return;
     }
     await c.end();
-    if (turns > 0) window.location.assign(debriefUrl(conversationId));
+    if (hasDebrief) window.location.assign(debriefUrl(conversationId));
     else onLeave();
   }
 
@@ -73,8 +77,12 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
       )}
       {c.status === "ended" && (
         <div className="notice banner ended-banner" role="status">
-          <span>The consultation has ended. Your debrief is ready in a few seconds.</span>
-          {turns > 0 && (
+          <span>
+            {hasDebrief
+              ? "The consultation has ended. Your debrief is ready in a few seconds."
+              : "The consultation has ended before the patient replied, so there is no debrief."}
+          </span>
+          {hasDebrief && (
             <a className="btn-primary btn-sm" href={debriefUrl(conversationId)}>
               View debrief
               <ArrowIcon />
