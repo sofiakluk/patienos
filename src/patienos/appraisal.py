@@ -15,6 +15,7 @@ from loguru import logger
 from pipecat.processors.aggregators.llm_context import LLMContext
 
 from patienos.config import Settings
+from patienos.delivery import AUDIO_EVENTS, REMARK_COOLDOWN, REMARKS, DeliveryTurn
 from patienos.feelings import EVENTS, FeelingState, estimate_dt
 from patienos.llm import create_llm_service
 from patienos.models import PatientCase
@@ -46,7 +47,8 @@ Reply with ONLY a JSON object, no code fence: {{"events": {{"<event_id>": 0.8}},
 
 
 def _catalogue(case: PatientCase) -> str:
-    lines = [f"- {k}: {desc}" for k, (desc, _) in EVENTS.items()]
+    # Audio events come from patienos.delivery; the LLM only sees text.
+    lines = [f"- {k}: {desc}" for k, (desc, _) in EVENTS.items() if k not in AUDIO_EVENTS]
     if case.feelings:
         lines += [f"- {t.id}: {t.description}" for t in case.feelings.triggers]
     return "\n".join(lines)
@@ -77,6 +79,7 @@ class PatientMind:
     case: PatientCase
     state: FeelingState = field(init=False)
     _llm: object = field(init=False, default=None)
+    _remarked: dict[str, int] = field(init=False, default_factory=dict)  # kind -> turn
 
     def __post_init__(self) -> None:
         self.state = FeelingState(self.case)
@@ -91,8 +94,11 @@ class PatientMind:
         })
         self._llm = create_llm_service(appraisal_settings, system)
 
-    async def appraise(self, recent: list[dict]) -> tuple[dict[str, float], str]:
-        """`recent` = the last few {"role","content"} messages, ending with the doctor."""
+    async def appraise(self, recent: list[dict], delivery: str = "") -> tuple[dict[str, float], str]:
+        """`recent` = the last few {"role","content"} messages, ending with the doctor.
+
+        `delivery` = how the turn sounded (DeliveryTurn.note()), for "just_now" only.
+        """
         lines = [
             f"{'DOCTOR' if m['role'] == 'user' else 'PATIENT'}: {m['content']}"
             for m in recent[-5:] if m.get("role") in ("user", "assistant")
@@ -100,6 +106,9 @@ class PatientMind:
         context = "\n".join(lines[:-1]) or "(start of the consultation)"
         content = (f"Context (do NOT score):\n{context}\n\n"
                    f"Doctor's LAST turn (score only this):\n{lines[-1] if lines else ''}")
+        if delivery:
+            content += (f"\n\nHow it sounded (measured from audio, already scored; mention it "
+                        f"in just_now if it matters): {delivery}")
         ctx = LLMContext()
         ctx.add_message({"role": "user", "content": content})
         try:
@@ -107,14 +116,39 @@ class PatientMind:
         except Exception as e:  # noqa: BLE001 - feelings must never break the conversation
             logger.warning(f"appraisal failed: {e}")
             return {}, ""
-        return parse_appraisal(raw, set(self.state.effects))
+        return parse_appraisal(raw, set(self.state.effects) - set(AUDIO_EVENTS))
 
-    async def on_doctor_turn(self, messages: list[dict], dt: float | None = None) -> str:
-        """Appraise the last doctor message, update the feelings, return the state block."""
+    def _remark(self, delivery: DeliveryTurn) -> None:
+        """Make the patient say something about a striking delivery, once per cooldown.
+
+        Goes to the front of the moments, so it lands in this answer (or the next one
+        if the appraisal was slower than the voice budget).
+        """
+        heard = delivery.events()
+        for kind, say in REMARKS.items():
+            if kind in heard and self.state.turn - self._remarked.get(kind, -99) >= REMARK_COOLDOWN:
+                self._remarked[kind] = self.state.turn
+                self.state.pending_moments.insert(0, say)
+                return
+
+    async def on_doctor_turn(
+        self, messages: list[dict], dt: float | None = None, delivery: DeliveryTurn | None = None
+    ) -> str:
+        """Appraise the last doctor message, update the feelings, return the state block.
+
+        `delivery` (voice only) adds the events measured from audio; the stronger
+        of audio and text wins when both saw the same event (e.g. "interrupts").
+        """
         doctor = messages[-1]["content"] if messages else ""
         prev = next((m["content"] for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
-        events, just_now = await self.appraise(messages)
+        events, just_now = await self.appraise(messages, delivery.note() if delivery else "")
+        if delivery:
+            for k, v in delivery.events().items():
+                events[k] = max(v, events.get(k, 0.0))
         self.state.step(events, estimate_dt(doctor, prev) if dt is None else dt, just_now)
+        if delivery:
+            self.state.history[-1].delivery = delivery.model_dump()
+            self._remark(delivery)
         return self.state.render()
 
 

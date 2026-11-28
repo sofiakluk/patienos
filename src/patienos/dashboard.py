@@ -12,9 +12,19 @@ are served at `/debrief` and while the extraction runs.
 
 from __future__ import annotations
 
+import math
 from html import escape
 
-from patienos.debrief import DebriefReport, FactResult, FeelingPoint, Tally, Turn
+from patienos.debrief import (
+    DebriefReport,
+    FactResult,
+    FeelingPoint,
+    RingSegment,
+    Turn,
+    overall_score,
+    ring_scores,
+)
+from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, DeliveryTurn
 from patienos.facts import CATEGORY_LABELS
 from patienos.models import FEELINGS, Importance
 
@@ -73,20 +83,27 @@ padding:32px clamp(16px,4vw,40px) 56px;display:flex;flex-direction:column;gap:20
 .intro{display:flex;flex-direction:column;gap:8px}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 
-.score{padding:clamp(20px,3vw,28px);display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center}
-.score-main{display:flex;flex-direction:column;gap:6px;flex:1 1 260px}
-.big{font-family:var(--font-display);font-size:56px;font-weight:700;line-height:1;
-font-variant-numeric:tabular-nums}
-.big span{color:var(--muted);font-weight:500;font-size:32px}
-.bar{height:10px;background:var(--fill);border-radius:999px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--blue);border-radius:999px}
-.tiles{display:flex;flex-wrap:wrap;gap:12px;flex:2 1 420px}
-.tile{flex:1 1 150px;padding:14px 16px;border-radius:12px;background:var(--bg);
-display:flex;flex-direction:column;gap:6px}
-.tile .n{font-family:var(--font-display);font-size:26px;font-weight:700;
-font-variant-numeric:tabular-nums}
-.tile .n span{color:var(--muted);font-weight:500;font-size:18px}
-.tile .bar{height:6px;background:var(--line)}
+.ring{padding:clamp(18px,2.5vw,24px);display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center}
+.ring svg{flex:0 0 auto;width:min(190px,100%);height:auto}
+.ring-track{stroke:var(--fill)}
+.seg-content{--seg:#2b50d6}.seg-empathy{--seg:#0f9d76}.seg-loudness{--seg:#e07b12}
+.seg-pace{--seg:#8b46c9}.seg-interruptions{--seg:#d6336c}.seg-tone{--seg:#0e93b5}
+.ring circle[class^=seg-]{stroke:var(--seg)}
+.ring-n{font:700 52px var(--font-display);fill:var(--ink)}
+.ring-sub{font:500 13px var(--font);fill:var(--muted)}
+.ring-list{list-style:none;margin:0;padding:0;display:grid;
+grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
+@media (max-width:960px){.ring-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.ring{justify-content:center}}
+@media (max-width:420px){.ring-list{grid-template-columns:1fr}}
+.ring-list li{padding:10px 14px;border-radius:12px;background:var(--bg);display:grid;grid-template-columns:1fr auto;align-items:baseline;align-content:start;gap:2px 8px}
+.ring-list li .small{grid-column:1/-1;font-size:13px}
+.ring-list b{font-family:var(--font-display);font-size:22px;font-variant-numeric:tabular-nums}
+.ring-list .na b{color:var(--muted)}
+.ring-list i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;
+background:var(--seg,var(--line))}
+.voice{display:block;margin-top:2px;font-size:12px;color:var(--muted);text-align:right}
+.voice .flag{color:var(--red-ink);font-weight:600}
 
 .layout{display:flex;flex-wrap:wrap;align-items:flex-start;gap:20px}
 .facts{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:20px}
@@ -196,7 +213,6 @@ font-variant-numeric:tabular-nums}
 .feel-table th:first-child{text-align:left}
 @media (max-width:640px){.ftip{width:200px}.fend{display:none}}
 @media (max-width:900px){.conversation{position:static;max-height:none}}
-@media (max-width:520px){.big{font-size:44px}}
 """
 
 _FONTS = (
@@ -244,14 +260,6 @@ def _page(title: str, body: str, head_extra: str = "") -> str:
 {body}
 </div></body></html>
 """
-
-
-def _pct(t: Tally) -> float:
-    return 100 * t.uncovered / t.total if t.total else 0
-
-
-def _bar(t: Tally) -> str:
-    return f'<div class="bar"><i style="width:{_pct(t):.0f}%"></i></div>'
 
 
 def _quote(label: str, turn: int | None, text: str | None, verified: bool) -> str:
@@ -418,15 +426,59 @@ def _fact(r: FactResult) -> str:
     return "\n".join(parts)
 
 
+def _score_ring(segs: list[RingSegment]) -> str:
+    """Donut of equal slices, one per dimension; each slice fills to its score."""
+    if not segs:
+        return ""
+    r, w, c = 80, 22, 2 * math.pi * 80
+    slot, gap = c / len(segs), 6
+    arcs = []
+    for i, s in enumerate(segs):
+        start, length = i * slot + gap / 2, slot - gap
+        dash = lambda n: f'stroke-dasharray="{n:.1f} {c - n:.1f}" stroke-dashoffset="{-start:.1f}"'  # noqa: E731
+        arcs.append(f'<circle class="ring-track" r="{r}" {dash(length)}/>')
+        if s.score:
+            arcs.append(f'<circle class="seg-{s.key}" r="{r}" {dash(length * s.score / 100)}>'
+                        f"<title>{escape(s.label)}: {s.score:.0f}</title></circle>")
+    total = overall_score(segs)
+    items = "".join(
+        f'<li class="{f"seg-{s.key}" if s.score is not None else "na"}"><span class="eyebrow">'
+        f'<i aria-hidden="true"></i>{escape(s.label)}</span>'
+        f'<b>{"–" if s.score is None else f"{s.score:.0f}"}</b>'
+        f'<span class="muted small">{escape(s.detail)}</span></li>'
+        for s in segs
+    )
+    return f"""<section class="card ring" aria-labelledby="h-ring">
+<svg viewBox="-110 -110 220 220" role="img" aria-label="Overall {total or 0:.0f} of 100">
+<g transform="rotate(-90)" fill="none" stroke-width="{w}">{"".join(arcs)}</g>
+<text class="ring-n" text-anchor="middle" y="14">{"–" if total is None else f"{total:.0f}"}</text>
+<text class="ring-sub" text-anchor="middle" y="38">overall</text></svg>
+<div style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
+<h2 id="h-ring" class="title-sm" title="Overall = mean of the measured slices. Voice slices need a voice call.">How it went</h2>
+<ul class="ring-list">{items}</ul>
+</div></section>"""
+
+
+def _voice_line(d: DeliveryTurn | None) -> str:
+    if d is None:
+        return ""
+    bits = []
+    if d.wpm is not None and d.words >= 6:
+        bits.append(f'<span class="{"flag" if d.wpm >= FAST_WPM else ""}">{d.wpm:.0f} wpm</span>')
+    if d.loudness is not None:
+        flag = d.loudness >= LOUD_DB or d.loudness <= QUIET_DB
+        bits.append(f'<span class="{"flag" if flag else ""}">{d.loudness:+.0f} dB</span>')
+    if d.pauses:
+        bits.append(f"{d.pauses} pause{'s' if d.pauses > 1 else ''}")
+    if d.tone:
+        bits.append(f'<span class="{"flag" if d.tone == "frustrated" else ""}">{escape(d.tone)}</span>')
+    if d.interrupted:
+        bits.append('<span class="flag">talked over patient</span>')
+    return f'<span class="voice">{" · ".join(bits)}</span>' if bits else ""
+
+
 def render_dashboard(report: DebriefReport) -> str:
     o = report.overall
-    tiles = "\n".join(
-        f'<div class="tile"><span class="eyebrow">{_LABELS[imp]}</span>'
-        f'<div class="n">{t.uncovered}<span>/{t.total}</span></div>{_bar(t)}</div>'
-        for imp, t in report.by_importance.items()
-        if t.total
-    )
-
     panels = []
     for imp in Importance:
         group = [r for r in report.facts if r.importance == imp]
@@ -450,10 +502,13 @@ def render_dashboard(report: DebriefReport) -> str:
             f'<ul class="obj">{items}</ul></section>'
         )
 
+    # ponytail: k-th measured doctor turn = k-th doctor message; an unmeasured turn shifts it
+    doctor_turns = [t.index for t in report.transcript if t.speaker == "Doctor"]
+    voice = dict(zip(doctor_turns, report.delivery))
     transcript = "\n".join(
         f'<li class="msg {"msg-doctor" if t.speaker == "Doctor" else "msg-patient"}" id="t{t.index}">'
         f'<span class="who">{"You" if t.speaker == "Doctor" else "Patient"} · turn {t.index}</span>'
-        f'<span class="bubble">{escape(t.text)}</span></li>'
+        f'<span class="bubble">{escape(t.text)}</span>{_voice_line(voice.get(t.index))}</li>'
         for t in report.transcript
     )
     date = report.created_at[:16].replace("T", " ")
@@ -469,15 +524,7 @@ def render_dashboard(report: DebriefReport) -> str:
 </div>
 </div>
 
-<section class="card score" aria-label="Score">
-<div class="score-main">
-<span class="eyebrow">Hidden patient facts uncovered</span>
-<div class="big">{o.uncovered}<span>/{o.total}</span></div>
-{_bar(o)}
-<span class="muted small">{o.total - o.uncovered} missed</span>
-</div>
-<div class="tiles">{tiles}</div>
-</section>
+{_score_ring(report.ring or ring_scores(report.overall, report.feelings, report.delivery))}
 
 {_feelings_chart(report.feelings, report.transcript)}
 

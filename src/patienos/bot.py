@@ -46,6 +46,7 @@ from patienos.appraisal import PatientMind
 from patienos.config import Settings, get_settings
 from patienos.feelings_processor import FeelingsProcessor
 from patienos.debrief import run_debrief
+from patienos.delivery import DeliveryReader, voice_reader
 from patienos.facts import FactTracker, create_fact_llm, last_exchange
 from patienos.llm import create_llm_service
 from patienos.session import PatientSession, session_from_body
@@ -197,17 +198,22 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         ),
     )
 
+    # Delivery (patienos.delivery): how the doctor speaks, per turn, from the audio.
+    delivery = DeliveryReader()
+    tone = voice_reader() if settings.voice_tone else None
     # Feelings (patienos.feelings): appraise each doctor turn, add <current_state>.
     feelings = []
     mind = None
     if settings.feelings and session.case.feelings:
         mind = PatientMind(settings, session.case)
-        feelings = [FeelingsProcessor(mind, base_speed=base_speed(session))]
+        feelings = [FeelingsProcessor(mind, base_speed=base_speed(session), delivery=delivery)]
 
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
+            *([tone] if tone else []),
+            delivery,
             user_aggregator,
             *feelings,
             llm,
@@ -278,6 +284,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
                 feelings=mind.state if mind else None,
+                delivery=delivery.meter.close(),
             )
             if report:
                 logger.info(f"Debrief ready: /debrief/{session_id}")

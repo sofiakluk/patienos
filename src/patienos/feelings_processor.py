@@ -21,9 +21,12 @@ from patienos.appraisal import PatientMind, with_state
 
 
 class FeelingsProcessor(FrameProcessor):
-    def __init__(self, mind: PatientMind, budget_s: float = 0.6, base_speed: float | None = None):
+    def __init__(
+        self, mind: PatientMind, budget_s: float = 0.6, base_speed: float | None = None, delivery=None
+    ):
         super().__init__()
         self._mind = mind
+        self._delivery = delivery  # patienos.delivery.DeliveryReader: closes the turn's audio stats
         self._budget = budget_s
         self._base_speed = base_speed or 1.0
         self._last_turn_at = time.monotonic()
@@ -46,7 +49,8 @@ class FeelingsProcessor(FrameProcessor):
         now = time.monotonic()
         dt, self._last_turn_at = now - self._last_turn_at, now
         msgs = [m for m in messages if m.get("role") in ("user", "assistant")]
-        task = asyncio.create_task(self._mind.on_doctor_turn(msgs, dt=dt))
+        heard = self._delivery.take() if self._delivery else None
+        task = asyncio.create_task(self._mind.on_doctor_turn(msgs, dt=dt, delivery=heard))
         try:
             block = await asyncio.wait_for(asyncio.shield(task), self._budget)
         except TimeoutError:

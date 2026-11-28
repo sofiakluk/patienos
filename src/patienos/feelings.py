@@ -34,6 +34,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 
+from patienos.delivery import AUDIO_EVENTS
 from patienos.models import (
     FEELINGS,
     Band,
@@ -89,10 +90,12 @@ EVENTS: dict[str, tuple[str, dict[str, float]]] = {
     "mentions_loss": ("talks about death, dying, or someone the patient lost", {"sadness": 10, "fear": 5}),
     "rude": ("rude, sarcastic or mocking", {"trust": -15, "anger": 18}),
 }
+EVENTS.update(AUDIO_EVENTS)  # measured from the doctor's voice, see patienos.delivery
 POSITIVE = {
     "introduces_self", "open_question", "relevant_question", "empathy", "summarises",
     "explains_why", "normalises", "asks_ice", "checks_understanding", "plain_language",
     "repair", "reassurance", "hope_given", "warning_shot", "tactful_sensitive_question",
+    "warm_tone",
 }
 NO_HABITUATION = {"relevant_question"}  # a thorough history keeps building trust
 ADDRESSES_FEAR = {"empathy", "asks_ice", "reassurance", "hope_given"}
@@ -202,6 +205,7 @@ class TurnLog:
     events: dict[str, float]
     values: dict[str, float]
     just_now: str = ""
+    delivery: dict | None = None  # patienos.delivery.DeliveryTurn of this turn, voice only
 
 
 @dataclass

@@ -31,6 +31,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from patienos.config import Settings
+from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, SLOW_WPM, DeliveryTurn
 from patienos.feelings import FeelingState
 from patienos.models import HiddenFact, Importance, PatientCase
 
@@ -270,6 +271,65 @@ def feeling_points(state: FeelingState | None, turns: list[Turn]) -> list[Feelin
     return points
 
 
+class RingSegment(BaseModel):
+    """One dimension of the score ring, 0-100; None = not measured this session."""
+
+    key: str
+    label: str
+    score: float | None
+    detail: str
+
+
+_TONE_SCORE = {"positive": 100, "neutral": 85, "sad": 60, "frustrated": 20}
+
+
+def ring_scores(
+    overall: Tally, feelings: list[FeelingPoint], delivery: list[DeliveryTurn]
+) -> list[RingSegment]:
+    """Content and empathy from the talk; loudness, pace, interruptions and tone from the voice."""
+    segs = [RingSegment(key="content", label="History", score=100 * overall.uncovered / overall.total
+                        if overall.total else None,
+                        detail=f"{overall.uncovered} of {overall.total} hidden facts uncovered")]
+    trust = feelings[-1].values.get("trust") if feelings else None
+    segs.append(RingSegment(key="empathy", label="Rapport", score=trust,
+                            detail=f"patient's trust at the end: {trust:.0f}/100" if trust is not None
+                            else "no feelings model for this case"))
+
+    loud = [t for t in delivery if t.loudness is not None]
+    raised = sum(t.loudness >= LOUD_DB for t in loud)
+    quiet = sum(t.loudness <= QUIET_DB for t in loud)
+    segs.append(RingSegment(key="loudness", label="Loudness",
+                            score=100 - 100 * (raised + 0.5 * quiet) / len(loud) if loud else None,
+                            detail=f"{raised} raised, {quiet} too quiet, of {len(loud)} turns" if loud
+                            else "not measured"))
+
+    paced = [t for t in delivery if t.wpm is not None and t.words >= 6]
+    fast = sum(t.wpm >= FAST_WPM for t in paced)
+    slow = sum(t.wpm <= SLOW_WPM for t in paced)
+    avg = sum(t.wpm for t in paced) / len(paced) if paced else 0
+    segs.append(RingSegment(key="pace", label="Pace",
+                            score=100 - 100 * (fast + 0.5 * slow) / len(paced) if paced else None,
+                            detail=f"avg {avg:.0f} wpm, {fast} turns too fast" if paced else "not measured"))
+
+    n = sum(t.interrupted for t in delivery)
+    segs.append(RingSegment(key="interruptions", label="Turn-taking",
+                            score=max(0, 100 - 25 * n) if delivery else None,
+                            detail=f"talked over the patient {n}x" if delivery else "not measured"))
+
+    toned = [t for t in delivery if t.tone in _TONE_SCORE]
+    segs.append(RingSegment(key="tone", label="Tone",
+                            score=sum(_TONE_SCORE[t.tone] for t in toned) / len(toned) if toned else None,
+                            detail=", ".join(f"{sum(t.tone == k for t in toned)} {k}" for k in _TONE_SCORE
+                                             if any(t.tone == k for t in toned)) if toned
+                            else "no tone model installed"))
+    return segs
+
+
+def overall_score(segs: list[RingSegment]) -> float | None:
+    got = [s.score for s in segs if s.score is not None]
+    return sum(got) / len(got) if got else None
+
+
 class DebriefReport(BaseModel):
     session_id: str
     case_id: str
@@ -283,6 +343,8 @@ class DebriefReport(BaseModel):
     transcript: list[Turn]
     learning_objectives: list[str] = []
     feelings: list[FeelingPoint] = []  # empty when the case has no feelings block
+    delivery: list[DeliveryTurn] = []  # voice only: how the doctor spoke, per doctor turn
+    ring: list[RingSegment] = []
 
 
 def _norm(s: str) -> str:
@@ -387,6 +449,7 @@ async def run_debrief(
     session_id: str,
     personality_id: str,
     feelings: FeelingState | None = None,
+    delivery: list[DeliveryTurn] | None = None,
 ) -> DebriefReport | None:
     """Transcript -> extraction -> score -> saved JSON + HTML. None if nothing was said."""
     from patienos.dashboard import render_dashboard
@@ -405,6 +468,8 @@ async def run_debrief(
         model=settings.debrief_model,
     )
     report.feelings = feeling_points(feelings, turns)
+    report.delivery = delivery or []
+    report.ring = ring_scores(report.overall, report.feelings, report.delivery)
     out = settings.debriefs_dir
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{_safe(session_id)}.json").write_text(report.model_dump_json(indent=2), "utf-8")
@@ -486,4 +551,15 @@ def sample_report(settings: Settings) -> DebriefReport:
     report = score(case, turns, Extraction(facts=judgements), session_id="debrief-test",
                    personality_id=case.suggested_personality or "default", model="sample data")
     report.feelings = feeling_points(state, turns)
+    # (wpm, loudness dB, interrupted, tone): the blunt jargon turn was rushed and loud.
+    voice = [(140, 0.5, False, "positive"), (150, -1.0, False, "neutral"), (145, 0.0, False, "neutral"),
+             (205, 7.5, True, "frustrated"), (120, -2.0, False, "neutral"), (110, -3.0, False, "neutral"),
+             (105, -2.5, False, "positive"), (130, -1.0, False, "positive")]
+    report.delivery = [
+        DeliveryTurn(turn=i + 1, seconds=4.0, db=-28 + db, loudness=db, words=14, wpm=wpm,
+                     pauses=1 if wpm < 130 else 0, longest_pause=0.9 if wpm < 130 else 0.0,
+                     interrupted=cut, tone=tone, tone_conf=0.8)
+        for i, (wpm, db, cut, tone) in enumerate(voice)
+    ]
+    report.ring = ring_scores(report.overall, report.feelings, report.delivery)
     return report

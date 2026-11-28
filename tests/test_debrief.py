@@ -101,7 +101,7 @@ def test_dashboard_renders_and_escapes():
     turns = transcript_from_messages(MESSAGES + [{"role": "user", "content": "<script>x</script>"}])
     r = score(CASE, turns, _extraction(), session_id="s", personality_id="p", model="m")
     html = render_dashboard(r)
-    assert f"2<span>/{len(CASE.hidden_facts)}</span>" in html
+    assert f"2 of {len(CASE.hidden_facts)} hidden facts uncovered" in html
     assert "<script>" not in html
     assert "not found verbatim" in html
 
