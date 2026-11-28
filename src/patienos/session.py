@@ -9,6 +9,7 @@ from patienos.config import Settings
 from patienos.models import (
     PatientCase,
     Personality,
+    combine_personalities,
     load_case,
     load_personality,
     resolve,
@@ -32,11 +33,10 @@ def build_session(
     user_id: str | None = None,
 ) -> PatientSession:
     case = load_case(resolve(settings.cases_dir, case_id or settings.default_case))
-    personality = load_personality(
-        resolve(
-            settings.personalities_dir,
-            personality_id or case.suggested_personality or settings.default_personality,
-        )
+    ids = personality_id or case.suggested_personality or settings.default_personality
+    # "shy+distrustful" blends several personalities into one patient
+    personality = combine_personalities(
+        [load_personality(resolve(settings.personalities_dir, i.strip())) for i in ids.split("+")]
     )
     prompt = build_system_prompt(case, personality)
     return PatientSession(

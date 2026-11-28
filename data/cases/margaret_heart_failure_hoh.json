@@ -481,7 +481,9 @@
     "walk_out_anger": null
   },
   "voice": {
-    "cartesia_voice_id": null
+    "cartesia_voice_id": "19e399df-5b30-4fba-9d1d-99434f993614",
+    "speed": 0.9,
+    "expressiveness": 0.7
   },
   "instructor_only": {
     "diagnosis": "Decompensated chronic heart failure (known HFrEF, on furosemide + ramipril) precipitated by 3 weeks of over-the-counter ibuprofen (400 mg three times daily) for knee osteoarthritis. Fluid overload: orthopnoea, paroxysmal nocturnal dyspnoea, ankle oedema, ~3 kg weight gain. Stable enough for urgent same-day review; must stop NSAID.",

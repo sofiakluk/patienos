@@ -168,7 +168,19 @@ def test_voice_hint_frame_builds():
     from pipecat.services.cartesia.tts import CartesiaTTSService, GenerationConfig
 
     s = _run("walter_pancreatic_bad_news", [({"bad_news_blunt": 1}, 5)])
-    emotion, speed = s.voice_hint()
-    assert emotion == "scared" and speed < 1
+    emotion, speed, volume = s.voice_hint()
+    assert emotion in ("scared", "alarmed", "panicked", "sad", "hurt", "dejected", "resigned")
     TTSUpdateSettingsFrame(delta=CartesiaTTSService.Settings(
-        generation_config=GenerationConfig(emotion=emotion, speed=speed)))
+        generation_config=GenerationConfig(emotion=emotion, speed=speed, volume=volume)))
+
+
+def test_voice_follows_anger_up_and_calms_after_apology():
+    s = _run("sarah_celiac_unclear", [INTRO])
+    calm = s.voice_hint()
+    s.step({"stress_explanation": 1, "dismissive": 1, "rude": 1}, 10)
+    angry = s.voice_hint()
+    assert angry[0] in ("agitated", "mad", "outraged") and angry[2] > calm[2]  # louder
+    for _ in range(4):
+        s.step({"repair": 1, "empathy": 1, "summarises": 1}, 30)
+        s.voice_hint()
+    assert s.voice_hint()[2] < angry[2]

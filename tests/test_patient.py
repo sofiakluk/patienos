@@ -213,3 +213,12 @@ def test_eval_sets_load_and_cover_every_hidden_fact(path):
     asked = {fid for s in scenarios for t in s.turns for fid in t.get("reveal", [])}
     missing = {f.id for f in case.hidden_facts} - asked
     assert not missing, f"no eval turn reveals {sorted(missing)}"
+
+
+def test_combined_personalities_blend_into_one():
+    s = build_session(SETTINGS, "sarah_celiac_unclear", "shy+distrustful")
+    p = s.personality
+    assert p.personality_id == "shy+distrustful"
+    shy = load_personality(resolve(SETTINGS.personalities_dir, "shy"))
+    assert all(line in p.speech_style for line in shy.speech_style)
+    assert "Shy" in s.system_prompt and "Distrustful" in s.system_prompt

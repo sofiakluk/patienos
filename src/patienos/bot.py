@@ -43,6 +43,11 @@ from patienos.session import PatientSession, session_from_body
 from patienos.tracing import TypedTurnObserver, init_tracing, session_attributes
 
 
+def base_speed(session) -> float:
+    """Case speed (age) times personality speed (e.g. chatty talks faster)."""
+    return round((session.case.voice.speed or 1.0) * (session.personality.voice.speed or 1.0), 2)
+
+
 def create_services(
     settings: Settings, session: PatientSession
 ) -> tuple[STTService, LLMService, TTSService]:
@@ -66,8 +71,9 @@ def create_services(
         # The case can pick a voice that fits the patient's age and sex.
         "voice": session.case.voice.cartesia_voice_id or settings.cartesia_voice_id,
     }
-    if pv.speed is not None or pv.emotion is not None:
-        tts_kwargs["generation_config"] = GenerationConfig(speed=pv.speed, emotion=pv.emotion)
+    speed = base_speed(session)
+    if speed != 1.0 or pv.emotion is not None:
+        tts_kwargs["generation_config"] = GenerationConfig(speed=speed, emotion=pv.emotion)
     tts = CartesiaTTSService(
         api_key=settings.cartesia_api_key,
         settings=CartesiaTTSService.Settings(**tts_kwargs),
@@ -99,7 +105,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     feelings = []
     if settings.feelings and session.case.feelings:
         feelings = [FeelingsProcessor(PatientMind(settings, session.case),
-                                      base_speed=session.personality.voice.speed)]
+                                      base_speed=base_speed(session))]
 
     pipeline = Pipeline(
         [

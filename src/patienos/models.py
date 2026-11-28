@@ -181,6 +181,13 @@ class CaseVoice(_Strict):
     cartesia_voice_id: str | None = Field(
         default=None, description="Overrides the default TTS voice so it fits age and sex."
     )
+    speed: float | None = Field(
+        default=None, ge=0.6, le=1.5, description="Base speaking speed for this patient (older: slower)."
+    )
+    expressiveness: float = Field(
+        default=1.0, ge=0.0, le=2.0,
+        description="How far feelings swing speed and volume (0 = flat, 1 = default, 2 = theatrical).",
+    )
 
 
 class PatientCase(_Strict):
@@ -268,6 +275,27 @@ def load_case(path: Path) -> PatientCase:
 
 def load_personality(path: Path) -> Personality:
     return Personality.model_validate(_load_json(path))
+
+
+def combine_personalities(ps: list[Personality]) -> Personality:
+    """Blend several personalities into one (e.g. shy+distrustful). Lists are joined;
+    text fields are joined with ' / ' so the LLM blends them; voice speed is averaged."""
+    if len(ps) == 1:
+        return ps[0]
+    speeds = [p.voice.speed for p in ps if p.voice.speed is not None]
+    return Personality(
+        personality_id="+".join(p.personality_id for p in ps),
+        name=" + ".join(p.name for p in ps),
+        description=" Also: ".join(p.description for p in ps),
+        speech_style=[s for p in ps for s in p.speech_style],
+        answer_length=" / ".join(p.answer_length for p in ps),
+        sensitive_topics=" / ".join(p.sensitive_topics for p in ps),
+        example_lines=[s for p in ps for s in p.example_lines],
+        voice=PersonalityVoice(
+            speed=round(sum(speeds) / len(speeds), 2) if speeds else None,
+            emotion=next((p.voice.emotion for p in ps if p.voice.emotion), None),
+        ),
+    )
 
 
 def resolve(directory: Path, name: str) -> Path:

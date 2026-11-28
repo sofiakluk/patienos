@@ -29,6 +29,7 @@ Defaults come from DEFAULT_*; each case can override them in `feelings`.
 from __future__ import annotations
 
 import math
+import random
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -142,6 +143,26 @@ DEFAULT_BANDS: dict[str, list[Band]] = {
         Band(at=60, label="OK", text="normal energy"),
     ],
 }
+# Voice (Cartesia sonic-3 emotions). Per feeling: (threshold, voices to pick from), mild -> strong.
+VOICE_LADDER: dict[str, list[tuple[int, tuple[str, ...]]]] = {
+    "anger": [(30, ("frustrated", "skeptical")), (50, ("agitated", "mad")), (70, ("outraged",))],
+    "fear": [(40, ("anxious", "hesitant")), (60, ("scared", "alarmed")), (80, ("panicked",))],
+    "sadness": [(40, ("melancholic", "wistful")), (55, ("sad", "hurt")), (75, ("dejected", "resigned"))],
+    "shame": [(50, ("hesitant", "insecure")), (70, ("insecure",))],
+    "confusion": [(40, ("confused", "hesitant")), (65, ("confused",))],
+}
+VOICE_CHOICES: dict[tuple[str, int], tuple[str, ...]] = {
+    ("energy", 0): ("tired",),
+    ("warm", 0): ("calm", "content"),
+    ("warm", 1): ("grateful", "peaceful"),
+    ("wary", 0): ("skeptical", "distant"),
+    ("neutral", 0): ("neutral", "calm"),
+}
+# (speed, volume) change per 10 points above the feeling's first threshold
+VOICE_PROSODY = {
+    "anger": (0.035, 0.12), "fear": (0.045, -0.02), "sadness": (-0.055, -0.08),
+    "shame": (-0.03, -0.08), "confusion": (-0.045, 0.0),
+}
 HYSTERESIS = 5
 SHOWN_ALWAYS = ("trust", "fear", "anger")  # others only when not in their lowest band
 
@@ -204,6 +225,11 @@ class FeelingState:
     just_now: str = ""
     shifts: list[str] = field(default_factory=list)
     history: list[TurnLog] = field(default_factory=list)
+    _rng: random.Random = field(default_factory=random.Random, repr=False)
+    _voice_key: tuple | None = None
+    _voice_feeling: str | None = None
+    _voice_emotion: str = "neutral"
+    _voice_prev: tuple[float, float] = (1.0, 1.0)
 
     def __post_init__(self) -> None:
         self.cfg = self.case.feelings or FeelingsConfig()
@@ -450,12 +476,54 @@ class FeelingState:
         lines.append("</current_state>")
         return "\n".join(lines)
 
-    def voice_hint(self) -> tuple[str | None, float]:
-        """(TTS emotion, speed multiplier) from the dominant strong feeling."""
-        f, a, s = self.value("fear"), self.value("anger"), self.value("sadness")
-        top = max((f, "scared"), (a, "angry"), (s, "sad"))
-        speed = 1.0 - (0.1 if f >= 65 or s >= 65 else 0) + (0.05 if a >= 60 else 0)
-        return (top[1] if top[0] >= 50 else None), speed
+    def voice_hint(self) -> tuple[str, float, float]:
+        """(Cartesia emotion, speed x, volume x) for the next reply.
+
+        The strongest feeling above its threshold picks the emotion (graded:
+        frustrated -> agitated -> outraged); every active feeling bends speed and
+        volume. To sound human, not switched: the dominant feeling only changes
+        when another is clearly stronger, speed/volume glide 70% towards the
+        target, and each turn gets a little jitter.
+        """
+        vals = self.values()
+        excess = {v: vals[v] - VOICE_LADDER[v][0][0] for v in VOICE_LADDER}
+        top = max(excess, key=excess.get)
+        cur = self._voice_feeling
+        if cur and cur != top and excess.get(cur, -1) >= 0 and excess[top] - excess[cur] < 8:
+            top = cur  # hysteresis: stay with the current mood unless clearly overtaken
+        relieved = vals["hope"] >= 60 and vals["trust"] >= 60
+        if excess[top] >= 0 and not (relieved and excess[top] < 12):
+            rung = max(i for i, (at, _) in enumerate(VOICE_LADDER[top]) if vals[top] >= at)
+            key = (top, rung)
+        elif relieved:  # relief outweighs a little leftover worry
+            key = ("warm", 1)
+        elif vals["energy"] < 30:
+            key = ("energy", 0)
+        elif vals["trust"] >= 60:
+            key = ("warm", 1 if vals["hope"] >= 55 else 0)
+        elif vals["trust"] < 30:
+            key = ("wary", 0)
+        else:
+            key = ("neutral", 0)
+        if key != self._voice_key:  # new rung: pick one of its voices once, keep it while there
+            self._voice_key = key
+            self._voice_emotion = self._rng.choice(VOICE_CHOICES.get(key) or VOICE_LADDER[key[0]][key[1]][1])
+        self._voice_feeling = top if excess[top] >= 0 else None
+
+        speed, volume = 1.0, 1.0
+        for v, (ds, dv) in VOICE_PROSODY.items():
+            over = max(0.0, vals[v] - VOICE_LADDER[v][0][0]) / 10
+            speed, volume = speed + ds * over, volume + dv * over
+        if vals["energy"] < 30:
+            speed, volume = speed - 0.08, volume - 0.1
+        x = self.case.voice.expressiveness
+        speed, volume = 1 + x * (speed - 1), 1 + x * (volume - 1)
+        speed = min(1.25, max(0.8, speed + self._rng.uniform(-0.03, 0.03)))
+        volume = min(1.35, max(0.75, volume + self._rng.uniform(-0.04, 0.04)))
+        ps, pv = self._voice_prev
+        speed, volume = ps + 0.7 * (speed - ps), pv + 0.7 * (volume - pv)
+        self._voice_prev = (speed, volume)
+        return self._voice_emotion, round(speed, 2), round(volume, 2)
 
 
 def estimate_dt(doctor_text: str, previous_patient_text: str = "") -> float:

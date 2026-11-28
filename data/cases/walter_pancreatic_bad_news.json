@@ -441,7 +441,9 @@
     "walk_out_anger": null
   },
   "voice": {
-    "cartesia_voice_id": null
+    "cartesia_voice_id": "ed82c17b-4704-4d34-be43-5d19065acdf1",
+    "speed": 0.95,
+    "expressiveness": 0.8
   },
   "instructor_only": {
     "diagnosis": "Adenocarcinoma of the pancreatic head (3 cm mass on CT, CA 19-9 raised, no distant metastases seen on CT chest/abdomen -> referred to pancreatic surgery MDT to assess for Whipple procedure). Not yet histologically confirmed (EUS biopsy pending).",

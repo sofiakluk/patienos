@@ -55,17 +55,18 @@ class FeelingsProcessor(FrameProcessor):
         await self._update_voice()
 
     async def _update_voice(self) -> None:
-        emotion, speed = self._mind.state.voice_hint()
-        if (emotion, speed) == self._last_voice:
+        emotion, speed, volume = self._mind.state.voice_hint()
+        if (emotion, speed, volume) == self._last_voice:
             return
-        self._last_voice = (emotion, speed)
+        self._last_voice = (emotion, speed, volume)
+        logger.info(f"voice: {emotion} speed {speed} volume {volume}")
         try:
             from pipecat.services.cartesia.tts import (
                 CartesiaTTSService,
                 GenerationConfig,
             )
 
-            cfg = GenerationConfig(emotion=emotion or "neutral", speed=round(self._base_speed * speed, 2))
+            cfg = GenerationConfig(emotion=emotion, speed=round(self._base_speed * speed, 2), volume=volume)
             await self.push_frame(TTSUpdateSettingsFrame(delta=CartesiaTTSService.Settings(generation_config=cfg)))
         except Exception as e:  # noqa: BLE001 - voice hints are optional
             logger.debug(f"voice hint not applied: {e}")

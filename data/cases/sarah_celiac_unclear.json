@@ -429,7 +429,7 @@
     "walk_out_anger": 80
   },
   "voice": {
-    "cartesia_voice_id": null
+    "cartesia_voice_id": "cbaf8084-f009-4838-a096-07ee2e6612b1"
   },
   "instructor_only": {
     "diagnosis": "Coeliac disease (undiagnosed for ~3 years; labelled IBS and 'stress'), presenting with iron-deficiency anaemia refractory to oral iron, bloating, intermittent diarrhoea, weight loss, mouth ulcers and subfertility. Next step: tTG-IgA + total IgA while still eating gluten, then duodenal biopsy.",
