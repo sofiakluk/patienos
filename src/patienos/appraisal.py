@@ -8,6 +8,7 @@ chat, eval and the voice bot one call: `await mind.on_doctor_turn(...)`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 
@@ -164,10 +165,41 @@ class PatientMind:
             for k, v in delivery.events().items():
                 events[k] = max(v, events.get(k, 0.0))
         self.state.step(events, estimate_dt(doctor, prev) if dt is None else dt, just_now)
+        logger.info(f"feelings: appraisal {self.state.turn} done: {events}")
         if delivery:
             self.state.history[-1].delivery = delivery.model_dump()
             self._remark(delivery)
         return self.state.render()
+
+    async def replay(self, messages: list[dict], deliveries: list[DeliveryTurn] = ()) -> bool:
+        """After the call: if some doctor turns were never appraised, redo them all.
+
+        Builds the feelings again from the transcript (doctor turns merged as in the
+        debrief), all appraisals at once, so the chart covers every turn. Keeps the
+        live state when it is already complete. Returns True if it replayed.
+        """
+        from patienos.debrief import transcript_from_messages
+
+        turns = transcript_from_messages(messages)
+        doctor = [i for i, t in enumerate(turns) if t.speaker == "Doctor"]
+        if len(self.state.history) >= len(doctor):
+            return False
+        logger.warning(f"feelings: {len(self.state.history)} of {len(doctor)} doctor turns "
+                       "appraised live; replaying the transcript")
+        msgs = [{"role": "user" if t.speaker == "Doctor" else "assistant", "content": t.text} for t in turns]
+        results = await asyncio.gather(*(self.appraise(msgs[: i + 1]) for i in doctor))
+        state = FeelingState(self.case)
+        for k, (i, (events, just_now)) in enumerate(zip(doctor, results)):
+            heard = deliveries[k] if k < len(deliveries) else None
+            if heard:
+                for e, v in heard.events().items():
+                    events[e] = max(v, events.get(e, 0.0))
+            prev = msgs[i - 1]["content"] if i else ""
+            state.step(events, estimate_dt(msgs[i]["content"], prev), just_now)
+            if heard:
+                state.history[-1].delivery = heard.model_dump()
+        self.state = state
+        return True
 
 
 STATE_MARK = "<current_state>"

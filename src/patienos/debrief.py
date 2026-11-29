@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from patienos.config import Settings
 from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, SLOW_WPM, DeliveryTurn
-from patienos.feelings import FeelingState
+from patienos.feelings import FeelingState, fact_gates
 from patienos.investigations import OrderedTest, key_tests, load_catalogue
 from patienos.models import HiddenFact, Importance, PatientCase
 
@@ -176,6 +176,10 @@ class FactResult(BaseModel):
     patient_quote: str | None = None
     patient_quote_verified: bool = True
     rationale: str = ""
+    # The fact's feeling gates (patienos.feelings.fact_gates): the patient only says it
+    # with trust >= min_trust and shame <= max_shame. None = no such gate.
+    min_trust: int | None = None
+    max_shame: int | None = None
 
 
 class Tally(BaseModel):
@@ -401,6 +405,7 @@ def _result(f: HiddenFact, j: FactJudgement | None, turns: list[Turn]) -> FactRe
         fact=f.fact,
         reveal_when=f.reveal_when,
     )
+    base["min_trust"], base["max_shame"] = fact_gates(f)
     if j is None:
         return FactResult(**base, uncovered=False, rationale="Not judged by the extractor.")
     # An unverifiable quote is flagged in the dashboard, not scored as missed:

@@ -197,6 +197,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         f"resumed_messages={len(session.history)}"
     )
 
+    # Dev log per conversation (the console log is lost when the terminal scrolls).
+    log_sink = logger.add(
+        settings.conversations_db.parent / "logs" / f"{session_id}.log", level="DEBUG",
+        filter=lambda r: "system_prompt" not in r["message"],
+    )
     tracing = init_tracing(settings)
     stt, llm, tts = create_services(settings, session)
 
@@ -321,6 +326,17 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
 
     # The call is over: grade the transcript. Failures must not crash the runner.
     if settings.debrief_enabled:
+        deliveries = delivery.meter.close()
+        if mind:
+            # Fill the feelings chart: finish the last appraisals, and redo the
+            # transcript if live appraisal missed turns.
+            pending = [t for f in feelings for t in f.tasks]
+            if pending:
+                await asyncio.wait(pending, timeout=15)
+            try:
+                await asyncio.wait_for(mind.replay(context.get_messages(), deliveries), 60)
+            except Exception as e:  # noqa: BLE001 - the debrief must still be written
+                logger.warning(f"feelings replay failed: {e}")
         try:
             report = await run_debrief(
                 settings,
@@ -329,7 +345,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 session_id=session_id,
                 personality_id=session.personality.personality_id,
                 feelings=mind.state if mind else None,
-                delivery=delivery.meter.close(),
+                delivery=deliveries,
                 orders=orders,
                 # The method, not a snapshot: a check of the last reply may still be
                 # running; the debrief waits for it while the examiner marks.
@@ -342,6 +358,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 logger.info(f"Debrief ready: /debrief/{session_id}")
         except Exception:  # noqa: BLE001
             logger.exception(f"Session {session_id}: debrief failed")
+    logger.remove(log_sink)
 
 
 async def bot(runner_args: RunnerArguments):

@@ -197,3 +197,26 @@ def test_pipecat_still_exposes_the_conversation_context_bot_py_reads():
 
     worker = PipelineWorker(Pipeline([]), enable_tracing=True)
     assert callable(worker._tracing_context.get_conversation_context)
+
+
+def test_gate_unlocks_only_marks_facts_a_gate_held_back():
+    from patienos.dashboard import _gate_unlocks
+    from patienos.debrief import FactResult, FeelingPoint
+    from patienos.models import Importance
+
+    pts = [FeelingPoint(turn=t, values={"trust": tr, "shame": sh})
+           for t, tr, sh in [(0, 40, 70), (1, 50, 60), (3, 60, 40)]]
+
+    def fact(fid, turn, **gates):
+        return FactResult(fact_id=fid, category="x", importance=Importance.relevant, fact=fid,
+                          reveal_when="", uncovered=True, patient_turn=turn, **gates)
+
+    marks = _gate_unlocks(pts, [
+        fact("trust_opened", 4, min_trust=55),  # trust was 40, 50 before, 60 at turn 3
+        fact("shame_opened", 4, max_shame=50),  # shame was above 50 earlier
+        fact("never_closed", 4, min_trust=30),  # gate never held it back
+        fact("no_gate", 4),
+        fact("still_closed", 2, min_trust=55),  # trust 50 after turn 1: not opened by the gate
+    ])
+    assert list(marks) == [2]
+    assert [(r.fact_id, feel) for r, feel, _ in marks[2]] == [("trust_opened", "trust"), ("shame_opened", "shame")]

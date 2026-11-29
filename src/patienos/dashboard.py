@@ -98,7 +98,6 @@ padding:32px clamp(16px,4vw,40px) 56px;display:flex;flex-direction:column;gap:20
 .ring svg{flex:0 0 auto;width:min(270px,100%);height:auto;overflow:visible}
 .seg-content{--seg:#2b50d6}.seg-empathy{--seg:#0f9d76}.seg-loudness{--seg:#e07b12}
 .seg-pace{--seg:#8b46c9}.seg-interruptions{--seg:#d6336c}.seg-tone{--seg:#0e93b5}
-.radar-bg{fill:#26221c;stroke:#fff;stroke-width:1.5;stroke-linejoin:round}
 .radar-bg{fill:var(--bg);stroke:var(--line);stroke-width:1.5;stroke-linejoin:round}
 .radar-grid{fill:none;stroke:var(--line);stroke-width:1}
 .radar-shape{fill:var(--blue);fill-opacity:.16;stroke:var(--blue);stroke-width:2;stroke-linejoin:round}
@@ -319,6 +318,14 @@ display:flex;flex-direction:column;gap:3px}
 .ftip li span{flex-grow:1}
 .ftip li strong{font-variant-numeric:tabular-nums}
 .ftip li small{width:34px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.fgate line{stroke:var(--g);stroke-width:2;stroke-opacity:.7}
+.fgate circle{fill:var(--g)}
+.fgate{animation:fade 1s ease 3.6s backwards}
+.fgate-note{margin:0 0 8px;padding:8px 10px;border-radius:8px;border-left:3px solid var(--g);
+background:color-mix(in srgb,var(--g) 9%,#fff)}
+.fgate-note b{display:flex;align-items:center;gap:6px;color:var(--g);font-size:12px}
+.fgate-note q{display:inline;margin:0}
+.fchart .fgate-note svg{display:inline;width:14px;height:14px;flex-shrink:0}
 .feel-table summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .feel-table table{margin-top:10px;border-collapse:collapse;font-size:13px;
 font-variant-numeric:tabular-nums}
@@ -602,7 +609,43 @@ _FEELING_COLORS = {
 _W, _H, _PL, _PR, _PT, _PB = 1000, 300, 34, 92, 12, 34  # viewBox and plot padding
 
 
-def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
+_UNLOCK = (
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>'
+)
+
+
+def _gate_unlocks(points: list[FeelingPoint], facts: list[FactResult]) -> dict[int, list[tuple[FactResult, str, str]]]:
+    """Point index -> facts the patient told only because a feeling gate had opened.
+
+    A fact counts when it has a trust or shame gate, the gate was open after the doctor
+    turn before the reveal, and it was closed at some earlier point (else it never held
+    the fact back). Each entry: (fact, feeling that opened the gate, why in words).
+    """
+    out: dict[int, list[tuple[FactResult, str, str]]] = {}
+    for r in facts:
+        if not r.uncovered or r.patient_turn is None or (r.min_trust is None and r.max_shame is None):
+            continue
+        before = [i for i, p in enumerate(points) if p.turn < r.patient_turn]
+        if not before:
+            continue
+        i = before[-1]
+        earlier = points[:i]
+        trust, shame = points[i].values.get("trust"), points[i].values.get("shame")
+        reasons = []
+        if (r.min_trust is not None and trust is not None and trust >= r.min_trust
+                and any(q.values.get("trust", 100) < r.min_trust for q in earlier)):
+            reasons.append(("trust", f"trust reached {trust:.0f} (needs {r.min_trust})"))
+        if (r.max_shame is not None and shame is not None and shame <= r.max_shame
+                and any(q.values.get("shame", 0) > r.max_shame for q in earlier)):
+            reasons.append(("shame", f"shame fell to {shame:.0f} (max {r.max_shame})"))
+        if reasons:
+            out.setdefault(i, []).append((r, reasons[0][0], " and ".join(w for _, w in reasons)))
+    return out
+
+
+def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn], facts: list[FactResult] = ()) -> str:
     """Line chart of the feelings per doctor turn: inline SVG, hover and toggles in pure CSS."""
     if len(points) < 2:
         return ""
@@ -655,6 +698,14 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
         for ly, f in ends
     )
 
+    unlocks = _gate_unlocks(points, list(facts))
+    gates = "".join(
+        f'<g class="fgate" style="--g:{_FEELING_COLORS[unlocks[i][0][1]]}">'
+        f'<line x1="{xs[i]:.1f}" x2="{xs[i]:.1f}" y1="{_PT:.1f}" y2="{_H - _PB:.1f}"/>'
+        f'<circle cx="{xs[i]:.1f}" cy="{_PT:.1f}" r="4"/></g>'
+        for i in sorted(unlocks)
+    )
+
     said = {t.index: t.text for t in transcript}
     cols = []
     for i, p in enumerate(points):
@@ -674,6 +725,11 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
             else f"<b>Turn {p.turn} · you said</b><q>{escape(text)}</q>"
         )
         note = f"<em>{escape(p.note)}</em>" if p.note else ""
+        note += "".join(
+            f'<div class="fgate-note" style="--g:{_FEELING_COLORS[feel]}"><b>{_UNLOCK}Fact unlocked</b>'
+            f'<span>The patient told you <q>{escape(r.fact)}</q> only because {why}.</span></div>'
+            for r, feel, why in unlocks.get(i, [])
+        )
         dots = "".join(
             f'<i class="fdot s-{f}" style="top:{y(val(p, f)) / _H * 100:.2f}%;'
             f'background:{_FEELING_COLORS[f]}"></i>'
@@ -702,10 +758,11 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
     )
     return f"""<section class="card panel feel rise" data-reveal="1400" aria-labelledby="h-feel"><style>{toggles}</style>
 <div class="feel-head"><div><h2 id="h-feel" class="title-sm">How the patient felt</h2>
-<p class="muted small">Each feeling from 0 to 100 after each of your turns. Hover a turn to see why.</p>
+<p class="muted small">Each feeling from 0 to 100 after each of your turns. Hover a turn to see why.{
+" A solid line marks a turn where enough trust (or little enough shame) unlocked a fact." if unlocks else ""}</p>
 </div><div class="feel-legend" role="group" aria-label="Feelings shown">{chips}</div></div>
 <div class="fchart"><svg viewBox="0 0 {_W} {_H}" role="img"
-aria-label="The patient's feelings over the consultation">{grid}{ticks}{"".join(lines)}{labels}</svg>
+aria-label="The patient's feelings over the consultation">{grid}{gates}{ticks}{"".join(lines)}{labels}</svg>
 {"".join(cols)}</div>
 <details class="feel-table"><summary>Show as a table</summary><div style="overflow-x:auto"><table>
 <thead><tr><th>Turn</th>{head_row}</tr></thead><tbody>{body_rows}</tbody></table></div></details>
@@ -1205,7 +1262,7 @@ def render_dashboard(
 
 {_diagnosis_card(diagnosis)}
 
-{_feelings_chart(report.feelings, report.transcript)}
+{_feelings_chart(report.feelings, report.transcript, report.facts)}
 
 <div class="layout">
 <div class="facts">

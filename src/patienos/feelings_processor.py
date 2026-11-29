@@ -6,11 +6,19 @@ appraisal, waits at most `budget_s` for it (so voice latency stays low), puts th
 nudges the TTS emotion and speed. If the appraisal is slower than the budget,
 this turn uses the previous state and the new one lands on the next turn; people
 also react to a remark with words first and change their openness a beat later.
+
+Pipecat can answer a turn speculatively (before the doctor's turn has surely
+ended). Such a turn gets only a `speculation=True` frame; if it is confirmed, no
+other frame follows. So speculative frames are appraised too, each doctor turn
+once: a later frame for the same turn with the same words reuses the result, and
+one with different words (the speculation was revised) undoes it and appraises
+again.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 
 from loguru import logger
@@ -31,10 +39,13 @@ class FeelingsProcessor(FrameProcessor):
         self._base_speed = base_speed or 1.0
         self._last_turn_at = time.monotonic()
         self._last_voice: tuple[str | None, float] | None = None
+        self.tasks: set[asyncio.Task] = set()  # appraisals still running; the debrief waits for them
+        self._turn: tuple[int, str] | None = None  # (doctor turn number, words) last appraised
+        self._before = None  # (state, last_turn_at, delivery) before that turn, to undo it
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
-        if isinstance(frame, LLMContextFrame) and not getattr(frame, "speculation", False):
+        if isinstance(frame, LLMContextFrame):
             try:
                 await self._apply(frame)
             except Exception as e:  # noqa: BLE001 - feelings must never break the call
@@ -43,15 +54,38 @@ class FeelingsProcessor(FrameProcessor):
 
     async def _apply(self, frame: LLMContextFrame) -> None:
         messages = frame.context.get_messages()
+        spec = getattr(frame, "speculation", False)
         if not messages or messages[-1].get("role") != "user":
+            logger.debug(f"feelings: context frame not ending in a doctor turn (speculation={spec}), skipped")
             return
-        now = time.monotonic()
-        dt, self._last_turn_at = now - self._last_turn_at, now
         msgs = [m for m in messages if m.get("role") in ("user", "assistant")]
-        heard = self._delivery.take() if self._delivery else None
-        task = asyncio.create_task(self._mind.on_doctor_turn(msgs, dt=dt, delivery=heard))
+        turn = (sum(m["role"] == "user" for m in msgs), str(messages[-1].get("content")))
+        task = None
+        if self._turn == turn:  # same turn again (speculation confirmed, or pushed twice)
+            logger.info(f"feelings: doctor turn {turn[0]} seen again (speculation={spec}), reused")
+            task = next(iter(self.tasks), None)
+        else:
+            if self._turn and self._turn[0] == turn[0] and self._before:
+                # a speculation for this turn was revised: undo it, appraise the new words
+                await asyncio.gather(*self.tasks, return_exceptions=True)
+                state, self._last_turn_at, heard = self._before
+                self._mind.state = state
+                self._before = (copy.deepcopy(state, {id(state.case): state.case}), self._last_turn_at, heard)
+            else:
+                heard = self._delivery.take() if self._delivery else None
+                self._before = (
+                    copy.deepcopy(self._mind.state, {id(self._mind.case): self._mind.case}),
+                    self._last_turn_at, heard,
+                )
+            now = time.monotonic()
+            dt, self._last_turn_at = now - self._last_turn_at, now
+            self._turn = turn
+            logger.info(f"feelings: appraising doctor turn {turn[0]} (speculation={spec}): {turn[1][:60]!r}")
+            task = asyncio.create_task(self._mind.on_doctor_turn(msgs, dt=dt, delivery=heard))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
         try:
-            block = await asyncio.wait_for(asyncio.shield(task), self._budget)
+            block = await asyncio.wait_for(asyncio.shield(task), self._budget) if task else self._mind.state.render()
         except TimeoutError:
             block = self._mind.state.render()  # previous state; the task still updates it
         frame.context.set_messages(with_state(messages, block))
