@@ -143,6 +143,9 @@ if `uv` is not on PATH.
 
 ## Feature log
 
+- 2026-11-29 · Calmer case picker: everything fades in with a 6 px drift (`settle`, 1.1-1.2 s): the title as one piece, case rows staggered 0.08 s, the preview once; switching patients doesn't re-animate it. No per-word title, avatar pop, glow or piece-by-piece preview anymore (motion block, `styles.css`).
+
+- 2026-11-29 · Fix: the Tests card had no entrance animation. Web app: `.tests-panel` builds in with a glow (motion block, `styles.css`). Debrief: the Tests section is `rise` + `data-reveal`, and its rows slide in staggered like the facts (`dashboard.py` `_tests_panel`, `_row_delay`).
 - 2026-11-29 · Fix: after skipping the diagnosis, the examiner's feedback swapped in invisible (a gap until reload): `_JS` `watch` now reveals a swapped-in section itself, and one replacing a visible section shows at once (`dashboard.py`).
 - 2026-11-29 · OSCE score replaces the debrief score ring (`osce.py`): mark sheet out of 100 like a history-taking station, with Sonnet as the OSCE examiner (`examiner.py`, `OSCE_*` vars). The exam starts at hang-up (`run_debrief` saves `pending`, then `ready`), so it marks while the student types the diagnosis (7-13 s measured); a student who skips sees the page at once, with a loading circle on the score and the examiner's feedback until `_JS` swaps the marks in. The debrief also waits for the last reply's fact check meanwhile (`bot.py` passes the tasks). No examiner = skills estimated from per-turn events. Tests run with `OSCE_EXAM=false`.
 - 2026-11-28 · Suspected diagnosis after "End consultation" (`DiagnosisCard.tsx`, `diagnosis.py`, `POST /api/conversations/{id}/diagnosis`): graded against `instructor_only.diagnosis` + differentials (verdict, closeness 0-100, short feedback), once per conversation, shown on the debrief. `DIAGNOSIS_MODEL`.

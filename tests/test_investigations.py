@@ -234,11 +234,11 @@ def test_debrief_shows_key_tests_green_other_tests_grey_and_missed_key_tests_red
     report = sample_report(SETTINGS)
     report.orders, report.key_tests = orders, key_test_results(margaret, orders, CATALOGUE)
     html = render_dashboard(report)
-    key_row = html[html.index('class="test is-key"'):]
+    key_row = html[html.index('class="test is-key '):]
     assert key_row.index("Chest X-ray") < key_row.index("</li>")  # the key test is green
-    other_row = html[html.index('class="test is-other"'):]
+    other_row = html[html.index('class="test is-other '):]
     assert other_row.index("CRP") < other_row.index("</li>")  # the non-key test is grey
-    assert 'class="test is-missed"' in html  # key tests not ordered (e.g. ECG) stay red
+    assert 'class="test is-missed ' in html  # key tests not ordered (e.g. ECG) stay red
 
 
 def test_debrief_without_tests_has_no_tests_section():
@@ -277,5 +277,5 @@ def test_debrief_tests_section_and_each_test_fold_like_the_facts():
     assert section.count('<details class="fx"><summary class="test-top">') == 2  # cards start closed
     cxr = section[section.index("Chest X-ray"):]
     assert cxr.index("</summary>") < cxr.index("pulmonary oedema")  # result only when opened
-    missed = section[section.index('class="test is-missed"'):]
+    missed = section[section.index('class="test is-missed '):]
     assert "<details" not in missed[: missed.index("</li>")]  # nothing to open

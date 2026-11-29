@@ -387,7 +387,7 @@ animation:build 1.4s var(--ease) var(--d,0s) backwards}
 /* conversation and facts: each side glides in from its own side */
 .msg-doctor.rise{transform-origin:100% 100%;animation:from-right 1s var(--ease) var(--d) backwards}
 .msg-patient.rise{transform-origin:0 100%;animation:from-left 1s var(--ease) var(--d) backwards}
-.fact.rise,.session-list li.rise{animation:slide-left 1.1s var(--ease) var(--d) backwards}
+.fact.rise,.test.rise,.session-list li.rise{animation:slide-left 1.1s var(--ease) var(--d) backwards}
 .fact-icon{animation:stamp .8s var(--ease) calc(var(--d,0s) + .45s) backwards}
 .ring-list li.arrived{animation:arrive 2.4s var(--ease)}
 .ring-list li.arrived::after{animation:glow 2.4s ease-in-out}
@@ -838,6 +838,11 @@ def _sources_footer(sources: list[str]) -> str:
     )
 
 
+def _row_delay(i: int) -> str:
+    """Stagger of the i-th test row: the same rhythm as the open critical facts."""
+    return f"{0.6 + min(i, 8) * 0.22:.2f}s"
+
+
 def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
     """Tests ordered during the talk (with their results), then key tests never ordered."""
     sources = _image_sources(orders)
@@ -856,7 +861,8 @@ def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
             for i in o.images
         )
         rows.append(
-            f'<li class="test {"is-key" if key else "is-other"}"><details class="fx">'
+            f'<li class="test {"is-key" if key else "is-other"} rise" style="--d:{_row_delay(len(rows))}">'
+            '<details class="fx">'
             f'<summary class="test-top"><span class="fact-icon">{_CHECK}</span>'
             f'<span class="test-name">{escape(o.name)}</span>{badge}'
             f'<span class="muted small">turn {o.turn}</span>{_chev(18)}</summary>'
@@ -867,7 +873,7 @@ def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
     for k in keys:
         if k.turn is None:
             rows.append(
-                f'<li class="test is-missed"><div class="test-top"><span class="fact-icon">{_CROSS}</span>'
+                f'<li class="test is-missed rise" style="--d:{_row_delay(len(rows))}"><div class="test-top"><span class="fact-icon">{_CROSS}</span>'
                 f'<span class="test-name">{escape(k.name)}</span>'
                 '<span class="chip chip-red">Key test not ordered</span></div></li>'
             )
@@ -881,7 +887,8 @@ def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
         else '<p class="muted small tests-none">No tests ordered.</p>'
     )
     return (
-        '<section class="card panel fold" aria-labelledby="h-tests"><details class="fx" open>'
+        '<section class="card panel fold rise" data-reveal="350" aria-labelledby="h-tests">'
+        '<details class="fx" open>'
         f'<summary>{_chev(20)}<h2 id="h-tests" class="title-sm">Tests</h2>{count}</summary>'
         f"{body}</details></section>"
     )

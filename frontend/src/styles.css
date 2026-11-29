@@ -356,31 +356,22 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
 .skel-preview { flex: 999 1 520px; height: 420px; border-radius: 16px; }
 
 @media screen and (prefers-reduced-motion: no-preference) {
-  /* case picker: title word by word, patients glide in, the preview is built piece by piece */
-  .word { animation: word 1.2s var(--ease) calc(0.15s + var(--i) * 0.11s) backwards; }
-  .lead { animation: slide-left 1.2s var(--ease) 0.8s backwards; }
+  /* case picker: kept calm on purpose. The title fades up, the list follows with a
+     short stagger, the preview rises once; switching patients just swaps it. */
+  .picker-intro { animation: settle 1.2s var(--ease) backwards; }
   .case-row {
-    animation: slam-left 1.2s var(--ease) calc(0.8s + var(--i) * 0.2s) backwards;
+    animation: settle 1.1s var(--ease) calc(0.2s + var(--i) * 0.08s) backwards;
     transition: transform 0.35s var(--ease), border-color 0.35s, box-shadow 0.35s;
   }
-  .case-row:hover { transform: translateX(5px); box-shadow: 0 8px 22px rgba(43, 80, 214, 0.12); }
-  .case-row .avatar { animation: pop-in 1s var(--ease) calc(1.1s + var(--i) * 0.2s) backwards; }
+  .case-row:hover { transform: translateX(2px); box-shadow: 0 8px 22px rgba(43, 80, 214, 0.12); }
+  .preview:not(.is-switched) { animation: settle 1.2s var(--ease) 0.35s backwards; }
 
   /* glows are pseudo-elements, so only opacity and transform animate */
-  .preview, .factmap, .session-layout .conversation, .fact { position: relative; }
-  .preview::after, .factmap::after, .session-layout .conversation::after, .fact::after {
+  .factmap, .tests-panel, .session-layout .conversation, .fact { position: relative; }
+  .factmap::after, .tests-panel::after, .session-layout .conversation::after, .fact::after {
     content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
     border: 1px solid var(--blue); box-shadow: 0 18px 50px rgba(43, 80, 214, 0.22);
   }
-  .preview { animation: build 1.5s var(--ease) 1s backwards; }
-  .preview::after { animation: glow 2.6s ease-in-out 1s; }
-  .preview > * { animation: rise 0.9s var(--ease) calc(var(--base, 1.3s) + var(--n, 0) * 0.18s) backwards; }
-  .preview.is-switched { --base: 0s; }
-  .preview > :nth-child(2) { --n: 1; }
-  .preview > :nth-child(3) { --n: 2; }
-  .preview > :nth-child(4) { --n: 3; }
-  .preview > :nth-child(n + 5) { --n: 4; }
-  .preview .avatar-lg { animation: stamp 1s var(--ease) calc(var(--base, 1.3s) + 0.15s) backwards; }
 
   .pill { transition: background 0.3s, border-color 0.3s, transform 0.3s var(--ease); }
   .pill:active, .btn-primary:active:not(:disabled), .round-btn:active:not(:disabled) { transform: scale(0.95); }
@@ -393,6 +384,8 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
   .banner { animation: drop 1s var(--ease) backwards; }
   .factmap { animation: build 1.4s var(--ease) 0.25s backwards; }
   .factmap::after { animation: glow 2.4s ease-in-out 0.25s; }
+  .tests-panel { animation: build 1.4s var(--ease) 0.4s backwards; }
+  .tests-panel::after { animation: glow 2.4s ease-in-out 0.4s; }
   .session-layout .conversation { animation: build 1.4s var(--ease) 0.5s backwards; }
   .session-layout .conversation::after { animation: glow 2.4s ease-in-out 0.5s; }
   .composer { animation: rise 1s var(--ease) 1.2s backwards; }
@@ -409,6 +402,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 8px; }
 }
 @keyframes word { from { opacity: 0; transform: translateY(0.6em); } }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+@keyframes settle { from { opacity: 0; transform: translateY(6px); } }
 @keyframes drop { from { opacity: 0; transform: translateY(-100%); } }
 @keyframes build { from { opacity: 0; transform: translateY(48px) scale(0.97); } }
 @keyframes glow { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
