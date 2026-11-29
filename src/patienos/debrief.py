@@ -9,14 +9,23 @@ is deterministic:
   case's `importance` labels. The fact checker never sees `importance`.
 * Quotes are the saved exchange, located in the transcript (so they verify).
 
+Then an OSCE examiner (patienos.examiner, Sonnet) marks the consultation skills
+from the transcript. It starts at hang-up, so it works while the student types
+the suspected diagnosis: `run_debrief` saves a `pending` report with everything
+measured at once (the page opens with a loading circle where the marks go), and
+the `ready` report once the examiner is done. The OSCE mark sheet itself is put
+together when the page is rendered (patienos.osce).
+
 Traced in Langfuse under the conversation as a `debrief` evaluator (scores,
 missed facts, unverified quotes).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -180,17 +189,21 @@ class FeelingPoint(BaseModel):
     turn: int  # transcript index of the doctor turn that caused it
     values: dict[str, float]
     note: str = ""  # the appraiser's one-line reading of that turn
+    # What the doctor did in that turn ({event: intensity}, audio events included),
+    # for the OSCE mark sheet (patienos.osce). None in reports from before it was kept.
+    events: dict[str, float] | None = None
 
 
 def feeling_points(state: FeelingState | None, turns: list[Turn]) -> list[FeelingPoint]:
     if state is None or not state.history:
         return []
     doctor = [t.index for t in turns if t.speaker == "Doctor"] or [0]
-    points = [FeelingPoint(turn=0, values=FeelingState(state.case).values())]
+    points = [FeelingPoint(turn=0, values=FeelingState(state.case).values(), events={})]
     for log in state.history:
         # ponytail: k-th appraisal = k-th doctor turn; voice interruptions can shift this by one
         points.append(FeelingPoint(
-            turn=doctor[min(log.turn, len(doctor)) - 1], values=log.values, note=log.just_now
+            turn=doctor[min(log.turn, len(doctor)) - 1], values=log.values, note=log.just_now,
+            events=dict(log.events),
         ))
     return points
 
@@ -269,6 +282,25 @@ def key_test_results(case: PatientCase, orders: list[OrderedTest], catalogue) ->
     return [KeyTest(id=i, name=n, turn=first.get(i)) for i, n in key_tests(case, catalogue)]
 
 
+class ExamMark(BaseModel):
+    """The OSCE examiner's mark for one item (patienos.examiner.CRITERIA)."""
+
+    score: int  # 0 not done, 1 partly, 2 done well
+    turns: list[int] = []  # transcript turns that show it
+    note: str = ""  # a few words to the student
+
+
+class ExamResult(BaseModel):
+    """What the OSCE examiner (patienos.examiner) made of the consultation."""
+
+    marks: dict[str, ExamMark]  # item id -> mark; a missing item falls back to the estimate
+    global_rating: int | None = None  # 1 clear fail, 2 borderline, 3 pass, 4 good, 5 excellent
+    strengths: list[str] = []
+    improvements: list[str] = []
+    model: str = ""
+    seconds: float = 0.0
+
+
 class DebriefReport(BaseModel):
     session_id: str
     case_id: str
@@ -286,7 +318,12 @@ class DebriefReport(BaseModel):
     ring: list[RingSegment] = []
     orders: list[OrderedTest] = []  # tests ordered during the talk, in order
     key_tests: list[KeyTest] = []  # the case's key tests, ordered or not
-    # "pending": saved right after the call, facts still with the LLM (the page polls).
+    # Safeguarding flags (not "ok"): {"category", "reason", "turn" (k-th doctor question), "question"}
+    flags: list[dict] = []
+    # The OSCE examiner's marks; None while pending, or if it failed (then `exam_error`).
+    exam: ExamResult | None = None
+    exam_error: str | None = None
+    # "pending": saved right after the call, the examiner still marking (the page polls).
     status: Literal["pending", "ready", "failed"] = "ready"
 
 
@@ -396,12 +433,23 @@ async def run_debrief(
     feelings: FeelingState | None = None,
     delivery: list[DeliveryTurn] | None = None,
     orders: list[OrderedTest] | None = None,
-    facts: list | None = None,
+    facts: list | Callable[[], list] | None = None,
+    flags: list | None = None,
+    background: Iterable[asyncio.Future] = (),
     trace_parent: Context | None = None,
 ) -> DebriefReport | None:
-    """Transcript + live fact checks -> score -> saved JSON + HTML. None if nothing was said.
+    """Transcript + live checks -> report, saved twice. None if nothing was said.
 
-    `facts` is the live fact checker's `FactTracker.saved()`.
+    1. At once, a `pending` report with everything already measured: the page
+       opens on it and shows a loading circle where the examiner's marks go.
+    2. When the OSCE examiner has marked the transcript (`OSCE_EXAM`; patienos.examiner)
+       and the `background` work has finished (the last reply's fact check), the
+       `ready` report. If the examiner fails, the report is ready without it and the
+       mark sheet estimates those items from the per-turn events.
+
+    `facts` is the live fact checker's `FactTracker.saved()`, or the method itself,
+    so the ready report sees facts that `background` checks find after hang-up.
+    `flags` are the safeguarding flags (`QuestionFlag`s or dicts; "ok" is dropped).
 
     `trace_parent` is the conversation span's context, so the debrief shows up in
     the conversation's trace; without it the debrief gets a trace of its own.
@@ -412,19 +460,14 @@ async def run_debrief(
     if not any(t.speaker == "Patient" for t in turns):
         logger.info(f"debrief {session_id}: empty conversation, skipped")
         return None
-    with _tracer.start_as_current_span(
-        "debrief",
-        context=trace_parent,
-        attributes={
-            "langfuse.observation.type": "evaluator",
-            "langfuse.session.id": session_id,
-            "langfuse.observation.input": render_transcript(turns),
-        },
-    ) as span:
+    read_facts = facts if callable(facts) else (lambda: facts or [])
+
+    def build(status: str) -> DebriefReport:
+        """Everything measured, read again each time (late fact checks and flags land)."""
         report = score(
             case,
             turns,
-            judgements(case, turns, facts or []),
+            judgements(case, turns, read_facts()),
             session_id=session_id,
             personality_id=personality_id,
             model=settings.facts_model or settings.llm_model,  # the live fact checker's model
@@ -436,6 +479,31 @@ async def run_debrief(
         report.key_tests = key_test_results(
             case, report.orders, load_catalogue(settings.investigations_file)
         )
+        report.flags = [
+            f if isinstance(f, dict) else f.model_dump(mode="json")
+            for f in flags or []
+            if (f.get("category") if isinstance(f, dict) else f.category) != "ok"
+        ]
+        report.status = status
+        return report
+
+    with _tracer.start_as_current_span(
+        "debrief",
+        context=trace_parent,
+        attributes={
+            "langfuse.observation.type": "evaluator",
+            "langfuse.session.id": session_id,
+            "langfuse.observation.input": render_transcript(turns),
+        },
+    ) as span:
+        report = build("pending" if settings.osce_exam else "ready")
+        _save(settings, report)  # the page can open now
+        if settings.osce_exam:
+            exam, error = await _exam_while_settling(settings, case, report, background)
+            report = build("ready")
+            report.exam, report.exam_error = exam, error
+            if error:
+                span.set_attribute("langfuse.observation.level", "WARNING")
         span.set_attribute(
             "langfuse.observation.output",
             json.dumps(
@@ -445,6 +513,7 @@ async def run_debrief(
                     "by_importance": {
                         k.value: t.model_dump() for k, t in report.by_importance.items()
                     },
+                    "exam": report.exam.model_dump() if report.exam else report.exam_error,
                 }
             ),
         )
@@ -465,9 +534,37 @@ async def run_debrief(
     html_path.write_text(render_dashboard(report), "utf-8")
     logger.info(
         f"debrief {session_id}: {report.overall.uncovered}/{report.overall.total} hidden facts "
-        f"uncovered -> {html_path}"
+        f"uncovered, OSCE exam {'done' if report.exam else report.exam_error or 'off'} -> {html_path}"
     )
     return report
+
+
+async def _exam_while_settling(
+    settings: Settings, case: PatientCase, report: DebriefReport, background: Iterable[asyncio.Future]
+) -> tuple[ExamResult | None, str | None]:
+    """Run the examiner and, meanwhile, let the call's last background checks finish.
+
+    Returns (exam, None) or (None, reason). Never raises: the debrief must be saved.
+    """
+    from patienos.examiner import examine
+
+    async def settle() -> None:
+        pending = [t for t in background if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=settings.osce_timeout_s)
+
+    async def mark() -> tuple[ExamResult | None, str | None]:
+        try:
+            return await asyncio.wait_for(examine(settings, case, report), settings.osce_timeout_s), None
+        except TimeoutError:
+            logger.warning(f"debrief {report.session_id}: OSCE exam timed out")
+            return None, f"the examiner took longer than {settings.osce_timeout_s:.0f} s"
+        except Exception as e:  # noqa: BLE001 - fall back to the estimate
+            logger.warning(f"debrief {report.session_id}: OSCE exam failed: {e}")
+            return None, str(e)[:200] or type(e).__name__
+
+    result, _ = await asyncio.gather(mark(), settle())
+    return result
 
 
 def _safe(session_id: str) -> str:
@@ -561,4 +658,34 @@ def sample_report(settings: Settings) -> DebriefReport:
     catalogue = load_catalogue(settings.investigations_file)
     report.orders = [order(case, catalogue, q, turn=t) for q, t in [("obs", 1), ("lft", 2)]]
     report.key_tests = key_test_results(case, report.orders, catalogue)
+    report.exam = ExamResult(  # what the OSCE examiner might make of it (scripted, no LLM)
+        marks={
+            item: ExamMark(score=score, turns=turns, note=note)
+            for item, score, turns, note in [
+                ("introduces_self", 2, [1], "Name given at the start."),
+                ("confirms_identity", 0, [], "Never confirmed his name or date of birth."),
+                ("consent", 0, [], "No purpose or consent before starting."),
+                ("open_question", 2, [1], "A good open start."),
+                ("explores_ice", 2, [13], "Asked what was going through his mind."),
+                ("empathy", 2, [13], "Named the shock with warmth."),
+                ("questioning", 1, [3, 5], "Closed questions early, few follow-ups."),
+                ("listening", 1, [7], "Talked over him with the news."),
+                ("clarity", 1, [7, 11], "Jargon at first, then plain words."),
+                ("summarises", 0, [], "No summary back to him."),
+                ("checks_understanding", 1, [9], "Offered to explain; no check after."),
+                ("closes", 1, [15], "A next step, but no proper close."),
+            ]
+        },
+        global_rating=3,
+        strengths=[
+            "You repaired the blunt news quickly and named his shock warmly (turns 9 and 13).",
+            "You gave a concrete next step he could hold on to (turn 15).",
+        ],
+        improvements=[
+            "Warn him before bad news and avoid terms like hepatic mets (turn 7).",
+            "Summarise and check his understanding before you close (turn 15).",
+        ],
+        model="sample data",
+        seconds=9.0,
+    )
     return report

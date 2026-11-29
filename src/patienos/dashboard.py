@@ -9,15 +9,18 @@ The report page is written next to the JSON in `debriefs/` and served by the
 voice server at `/debrief/{session_id}`; the index and "still preparing" pages
 are served at `/debrief` and until the call's data is saved.
 
-The page builds itself top to bottom. While the LLM judges the facts
-(`status="pending"`) their places show skeletons; `_JS` polls and swaps the
-`data-live` elements in. All motion is off under `prefers-reduced-motion`.
+The page builds itself top to bottom. While the OSCE examiner marks the
+consultation (`status="pending"`, patienos.examiner) its places show a loading
+circle and skeletons; `_JS` polls and swaps the changed `data-live` elements in.
+The score card is the OSCE mark sheet (patienos.osce). All motion is off under
+`prefers-reduced-motion`.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from datetime import datetime
 from html import escape
 
 from patienos.debrief import (
@@ -25,16 +28,14 @@ from patienos.debrief import (
     KeyTest,
     FactResult,
     FeelingPoint,
-    RingSegment,
     Turn,
-    overall_score,
-    ring_scores,
 )
 from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, DeliveryTurn
 from patienos.diagnosis import DiagnosisGrade, Verdict
 from patienos.facts import CATEGORY_LABELS
 from patienos.investigations import OrderedTest
 from patienos.models import FEELINGS, Importance
+from patienos.osce import RATINGS, OsceScore, Section, fmt, osce_score
 
 _LABELS = {
     Importance.critical: "Critical",
@@ -120,6 +121,45 @@ grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 .ring-list .eyebrow{display:inline-flex;align-items:center}
 .ring-list i{display:inline-grid;place-items:center;margin-right:6px;color:var(--seg,var(--muted))}
 .ring-list .na i{color:var(--muted)}
+.seg-intro{--seg:#0e93b5}.seg-hpc{--seg:#2b50d6}.seg-background{--seg:#8b46c9}.seg-ice{--seg:#e07b12}
+.seg-communication{--seg:#0f9d76}.seg-closing{--seg:#d6336c}.seg-reasoning{--seg:#b54708}
+.seg-patient{--seg:#c2255c}
+.ring-list.osce{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:420px){.ring-list.osce{grid-template-columns:1fr}}
+.ring-list.osce i{flex-shrink:0}
+.ring-list b small{font-size:13px;font-weight:500;color:var(--muted)}
+.ring-total{display:inline-flex;align-items:center;gap:8px}
+.ring-total .wait-label{font-size:14px;color:var(--blue-ink);font-weight:600}
+.marks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0 20px 8px}
+@media (max-width:760px){.marks{grid-template-columns:1fr}}
+.mark-sec{padding:12px 14px;border-radius:12px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.mark-sec h3{display:flex;justify-content:space-between;gap:8px}
+.mark-sec ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.mark{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:8px;
+background:var(--surface);border-left:3px solid var(--line)}
+.mark-text{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:14px}
+.mark b{font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap}
+.mark.full{border-left-color:var(--green)}.mark.part{border-left-color:#e0a030}
+.mark.none{border-left-color:var(--red)}.mark.na{opacity:.6}.mark.pend{border-left-color:var(--blue-soft)}
+.mark .skel{width:30px;height:14px}
+.marks-note{padding:4px 20px 20px}
+.exam{padding:clamp(18px,2.5vw,24px);display:flex;flex-direction:column;gap:14px}
+.exam-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.exam-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:760px){.exam-cols{grid-template-columns:1fr}}
+.exam-col{padding:12px 14px;border-radius:12px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.exam-col ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.45}
+.exam-col a{color:inherit}
+.exam-wait{display:flex;align-items:center;gap:16px}
+.exam-wait p{margin:0}
+.exam-wait .skel{width:min(420px,60vw)}
+.exam-wait .skel+.skel{width:min(300px,45vw);margin-top:8px}
+.loader{display:inline-block;flex-shrink:0;width:var(--size,48px);height:var(--size,48px)}
+.loader svg{display:block;width:100%;height:100%}
+.loader circle{fill:none;stroke-width:4.5}
+.loader-track{stroke:var(--blue-tint)}
+.loader-arc{stroke:var(--blue);stroke-linecap:round;stroke-dasharray:34 86}
+.loading-page{display:flex;flex-direction:column;align-items:center;gap:14px}
 .voice{display:block;margin-top:2px;font-size:12px;color:var(--muted);text-align:right}
 
 .dx{padding:clamp(18px,2.5vw,24px);display:flex;flex-direction:column;gap:14px}
@@ -307,6 +347,10 @@ html{overflow-anchor:none}
 background:var(--line);overflow:hidden}
 .meter::after{content:"";display:block;width:var(--v);height:100%;border-radius:2px;background:var(--seg)}
 @media screen and (prefers-reduced-motion:no-preference){
+.loader svg{animation:spin 1s linear infinite}
+.loader-arc{animation:arc 1.6s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes arc{0%{stroke-dasharray:10 110}50%{stroke-dasharray:70 50}100%{stroke-dasharray:10 110}}
 .rise{animation:rise .9s var(--ease) var(--d,0s) backwards}
 /* title: word by word */
 .intro .eyebrow{animation:slide-left 1s var(--ease) backwards}
@@ -346,7 +390,7 @@ animation:build 1.4s var(--ease) var(--d,0s) backwards}
 .ring-total .wait,.chip .dot{animation:pulse 1.8s ease-in-out infinite}
 .js [data-reveal]:not(.in),.js [data-reveal]:not(.in) *,.js [data-reveal]:not(.in)::after,
 .js [data-reveal]:not(.in) *::after{animation-play-state:paused!important}
-.stalled .skel,.stalled .wait,.stalled .chip .dot{animation:none}
+.stalled .skel,.stalled .wait,.stalled .chip .dot,.stalled .loader svg,.stalled .loader-arc{animation:none}
 }
 :root{--ease:cubic-bezier(.22,1,.36,1);--draw:cubic-bezier(.33,1,.68,1)}
 @keyframes rise{from{opacity:0;transform:translateY(var(--y,18px))}}
@@ -375,12 +419,12 @@ _JS = """
 (() => {
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const count = root => still || root.querySelectorAll('[data-count]').forEach(n => {
-  const end = +n.dataset.count, ms = +n.dataset.ms || 1400;
+  const end = +n.dataset.count, ms = +n.dataset.ms || 1400, dec = +n.dataset.dec || 0;
   const t0 = performance.now() + +n.dataset.delay;
-  n.textContent = '0';
+  n.textContent = (0).toFixed(dec);
   const tick = t => {
     const k = Math.min(1, Math.max(0, (t - t0) / ms));
-    n.textContent = Math.round(end * (1 - (1 - k) ** 3));
+    n.textContent = (end * (1 - (1 - k) ** 3)).toFixed(dec);
     if (k < 1) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -394,23 +438,38 @@ const seen = new IntersectionObserver(entries => entries.forEach(e => {
   free = at + +e.target.dataset.reveal;
   setTimeout(() => { e.target.classList.add('in'); count(e.target); }, at - now);
 }), {rootMargin: '0px 0px -40px 0px'});
-const watch = root => root.querySelectorAll('[data-reveal]').forEach(el => seen.observe(el));
-// The ending: the score shape eases out to its History corner, nothing is redrawn.
+// A swapped-in element can be a section itself, so `root` counts too; shown ones are skipped.
+const watch = root => [root, ...root.querySelectorAll('[data-reveal]')]
+  .filter(el => el.matches && el.matches('[data-reveal]') && !el.classList.contains('in'))
+  .forEach(el => seen.observe(el));
+// The ending: the score shape eases out to the newly marked corners, nothing is redrawn.
 const morph = (old, fresh) => {
   const shape = old.querySelector('.radar-shape'), end = fresh.querySelector('.radar-shape');
-  const dot = fresh.querySelector('.llm');
   if (!shape || !end) return old.replaceWith(fresh);
   const nums = el => el.getAttribute('points').split(/[ ,]+/).map(Number);
   const a = nums(shape), b = nums(end), t0 = performance.now() + 200;
+  if (a.length !== b.length) return old.replaceWith(fresh);
   const step = t => {
     const k = still ? 1 : Math.min(1, Math.max(0, (t - t0) / 900)), e = 1 - (1 - k) ** 3;
     shape.setAttribute('points', a.map((v, i) => (v + (b[i] - v) * e).toFixed(1)).join(' '));
-    if (k < 1) requestAnimationFrame(step); else if (dot) old.append(dot);
+    if (k < 1) return requestAnimationFrame(step);
+    old.querySelectorAll('.radar-dot').forEach(d => d.remove());  // then the dots, all at once
+    fresh.querySelectorAll('.radar-dot').forEach(d => old.append(d));
   };
   requestAnimationFrame(step);
 };
+// "12 s" next to a loading circle: how long the examiner has been at it.
+const since = root => root.querySelectorAll('[data-since]').forEach(el => {
+  const tick = () => {
+    if (!el.isConnected) return;
+    el.textContent = Math.max(0, Math.round((Date.now() - +el.dataset.since) / 1000)) + ' s';
+    setTimeout(tick, 1000);
+  };
+  tick();
+});
 document.documentElement.classList.add('js');
 watch(document);
+since(document);
 
 const main = document.querySelector('main[data-poll]');
 if (!main) return;
@@ -427,25 +486,30 @@ const poll = async () => {
         // A reader in the transcript (below the feedback on phones) must not be pushed away.
         const talk = document.querySelector('.conversation');
         const top = talk.getBoundingClientRect().top;
+        const text = el => el.textContent.replace(/\\s+/g, ' ').trim();
         next.querySelectorAll('[data-live]').forEach(fresh => {
           const old = document.getElementById(fresh.id);
-          if (!old) return;
-          // The finale: History draws and lights up, then the total counts up. No initial delays.
+          if (!old || text(old) === text(fresh)) return;  // unchanged: no replay
+          // The finale: the marked sections draw and light up, then the total counts up.
           if (fresh.id === 'radar-data') return morph(old, fresh);
-          if (fresh.id === 'badge-content')  // only brighten it, no replay
+          if (fresh.id.startsWith('badge-'))  // only brighten it, no replay
             return old.firstElementChild.setAttribute('class', fresh.firstElementChild.getAttribute('class'));
           fresh.querySelectorAll('[data-count]').forEach(n => {
             const overall = fresh.id === 'ring-total';
             n.dataset.delay = overall ? 900 : 300;
             if (overall) n.dataset.ms = 2200;
           });
-          if (fresh.id === 'tile-content') {
+          if (fresh.id.startsWith('tile-')) {
             fresh.style.setProperty('--d', '0s');
             if (status === 'ready') fresh.classList.replace('rise', 'arrived');
           }
+          // Replacing a section that is already on screen: show the new one at once
+          // (its own entrance plays), instead of leaving it paused and invisible.
+          if (old.classList.contains('in')) fresh.classList.add('in');
           old.replaceWith(fresh);
           watch(fresh);
           count(fresh);
+          since(fresh);
         });
         if (top < innerHeight / 3) scrollBy(0, talk.getBoundingClientRect().top - top);
         main.dataset.status = status;
@@ -766,8 +830,18 @@ def _tests_panel(orders: list[OrderedTest], keys: list[KeyTest]) -> str:
     )
 
 
-# 24x24 stroke glyphs, one per score dimension (see RingSegment.key).
+# 24x24 stroke glyphs, one per score dimension (OSCE sections, and the older ring keys).
 _SEG_ICONS = {
+    # OSCE sections (patienos.osce)
+    "intro": '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-4 4-5.5 7-5.5s5.5 1.5 7 5.5"/>',
+    "hpc": '<path d="M6 7h12M6 12h12M6 17h7"/>',
+    "background": '<rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V3.5h6V5M9 11h6M9 15h4"/>',
+    "ice": '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/>',
+    "communication": '<path d="M5 6h14v9h-9l-4 3v-3H5z"/>',
+    "closing": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "reasoning": '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+    "patient": '<path d="M12 19s-7-4.2-7-9.5A3.8 3.8 0 0 1 12 7.3a3.8 3.8 0 0 1 7 2.2C19 14.8 12 19 12 19z"/>',
+    # the earlier score dimensions (patienos.debrief.ring_scores)
     "content": '<path d="M6 7h12M6 12h12M6 17h7"/>',
     "empathy": '<path d="M12 19s-7-4.2-7-9.5A3.8 3.8 0 0 1 12 7.3a3.8 3.8 0 0 1 7 2.2C19 14.8 12 19 12 19z"/>',
     "loudness": '<path d="M5 10v4h3l4 3.5v-11L8 10z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5"/>',
@@ -783,15 +857,46 @@ def _seg_icon(key: str, size: int = 18) -> str:
             f'{_SEG_ICONS.get(key, "<circle cx=\"12\" cy=\"12\" r=\"4\"/>")}</svg>')
 
 
-def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
-    """Radar polygon, one axis per dimension; the filled shape reaches each axis's score.
+_LOADER = (
+    '<span class="loader" style="--size:{size}px" aria-hidden="true"><svg viewBox="0 0 44 44">'
+    '<circle class="loader-track" cx="22" cy="22" r="19"/>'
+    '<circle class="loader-arc" cx="22" cy="22" r="19"/></svg></span>'
+)
 
-    History (and so the total) comes from the LLM: until `status` is "ready" its
-    corner is left flat, and `_JS` eases it out when the score arrives.
+
+def _loader(size: int = 48) -> str:
+    """A loading circle (spins unless motion is reduced)."""
+    return _LOADER.format(size=size)
+
+
+_GRADE_TONE = {
+    "Excellent": "chip-green", "Good": "chip-green", "Pass": "chip-blue",
+    "Borderline": "chip-amber", "Fail": "chip-red", "Clear fail": "chip-red",
+}  # fmt: skip
+
+
+def _section_note(x: Section) -> str:
+    """One line under a section's points: the criteria that didn't get full marks, or none."""
+    if x.pending:
+        return "the examiner is marking"
+    if x.percent is None:
+        return "not assessed"
+    short = [c.label for c in x.criteria if c.assessed and c.points < c.max_points - 0.05]
+    if not short:
+        return "full marks"
+    names = [label[:1].lower() + label[1:] for label in short[:2]]  # keeps "ICE" as is
+    return "to improve: " + ", ".join(names) + (" …" if len(short) > 2 else "")
+
+
+def _osce_card(osce: OsceScore) -> str:
+    """The OSCE score: a radar with one axis per section (its share of the section's
+    points), the total with its grade, and a tile per section.
+
+    While the examiner marks (`osce.pending`), its sections lie between their
+    neighbours with a skeleton and the total is a loading circle; `_JS` eases the
+    shape out and counts the numbers up when they arrive.
     """
-    if not segs:
-        return ""
-    n, R = len(segs), 80
+    n, R = len(osce.sections), 80
 
     def pt(i: int, r: float) -> tuple[float, float]:
         a = 2 * math.pi * i / n - math.pi / 2  # first axis points up
@@ -809,47 +914,40 @@ def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
         for i, (x, y) in enumerate(pt(i, R) for i in range(n))
     )
     badges, items, dots, points = [], [], [], []
-    for i, s in enumerate(segs):
-        delay = 0.9 + i * 0.42
-        llm = s.key == "content"
-        waiting = llm and status == "pending"
-        unknown = llm and status != "ready"
-        value = None if unknown else s.score
-        detail = s.detail
-        if waiting:
-            number, detail = '<b class="skel"></b>', "reading the transcript"
+    for i, s in enumerate(osce.sections):
+        delay = 0.9 + i * 0.32
+        value = s.percent  # None while pending or not assessed
+        if s.pending:
+            number = '<b class="skel"></b>'
         elif value is None:
             number = "<b>–</b>"
-            if unknown:
-                detail = "feedback unavailable"
         else:
-            number = f'<b data-count="{value:.0f}" data-delay="{delay * 1000:.0f}">{value:.0f}</b>'
-
+            shown = fmt(s.points)
+            number = (
+                f'<b><span data-count="{shown}" data-dec="{1 if "." in shown else 0}" '
+                f'data-delay="{delay * 1000:.0f}">{shown}</span><small>/{fmt(s.assessed_max)}</small></b>'
+            )
         x, y = pt(i, R * (value or 0) / 100)
-        points.append(None if unknown else (x, y))  # not yet judged is not a zero
-        measured = ("being worked out" if waiting else
-                    "not measured" if value is None else f"{value:.0f}")
+        points.append(None if s.pending else (x, y))  # being marked is not a zero
+        measured = ("being marked" if s.pending else "not assessed" if value is None
+                    else f"{fmt(s.points)} of {fmt(s.assessed_max)} points")  # fmt: skip
         tip = f"<title>{escape(s.label)}: {measured}</title>"
         if value is not None:
-            dots.append(f'<circle class="radar-dot{" llm" if llm else ""}" '
-                        f'cx="{x:.1f}" cy="{y:.1f}" r="4">{tip}</circle>')
+            dots.append(f'<circle class="radar-dot" cx="{x:.1f}" cy="{y:.1f}" r="4">{tip}</circle>')
         bx, by = pt(i, R + 30)
-        cls = f"seg-{s.key}" if value is not None else f"seg-{s.key} wait" if waiting else "na"
-        badge = (
-            f'<g class="radar-badge {cls}" transform="translate({bx:.1f} {by:.1f})">{tip}'
-            f'<g><circle r="18"/>'
-            f'<g transform="translate(-11 -11)">{_seg_icon(s.key, 22)}</g></g></g>'
+        cls = f"seg-{s.key}" if value is not None else f"seg-{s.key} wait" if s.pending else "na"
+        badges.append(
+            f'<g id="badge-{s.key}" data-live><g class="radar-badge {cls}" '
+            f'transform="translate({bx:.1f} {by:.1f})">{tip}<g><circle r="18"/>'
+            f'<g transform="translate(-11 -11)">{_seg_icon(s.key, 22)}</g></g></g></g>'
         )
-        badges.append(f'<g id="badge-{s.key}" data-live>{badge}</g>' if llm else badge)
-
         meter = ("" if value is None else
-                 f'<span class="meter" style="--v:{value:.0f}%" aria-hidden="true"></span>')
-        state = f"seg-{s.key}" if value is not None or waiting else "na"
+                 f'<span class="meter" style="--v:{value:.0f}%" aria-hidden="true"></span>')  # fmt: skip
+        state = f"seg-{s.key}" if value is not None or s.pending else "na"
         items.append(
-            f'<li class="{state} rise" style="--d:{delay:.2f}s" id="tile-{s.key}"'
-            f'{" data-live" if llm else ""}>'
+            f'<li class="{state} rise" style="--d:{delay:.2f}s" id="tile-{s.key}" data-live>'
             f'<span class="eyebrow"><i>{_seg_icon(s.key, 18)}</i>{escape(s.label)}</span>{number}'
-            f'<span class="muted small">{escape(detail)}</span>{meter}</li>'
+            f'<span class="muted small">{escape(_section_note(s))}</span>{meter}</li>'
         )
 
     for i, p in enumerate(points):
@@ -857,28 +955,125 @@ def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
             around = [q for q in (points[i - 1], points[(i + 1) % n]) if q] or [(0.0, 0.0)]
             points[i] = tuple(sum(axis) / len(around) for axis in zip(*around))
     path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
-    history = f'<polygon class="radar-shape" points="{path}"/>' + "".join(dots)
+    shape = f'<polygon class="radar-shape" points="{path}"/>' + "".join(dots)
 
-    total = overall_score(segs) if status == "ready" else None
-    outline = poly([R] * n)
-    if status == "pending":
-        label = "Overall score is still being worked out"
-        number = '<b class="wait">···</b>'
-    elif total is None:
-        label, number = "No overall score", "<b>–</b>"
+    if osce.pending:
+        label = "OSCE score: the examiner is still marking"
+        total = f'{_loader(26)}<span class="wait-label">marking…</span>'
     else:
-        label = f"Overall {total:.0f} of 100"
-        number = f'<b data-count="{total:.0f}" data-delay="900" data-ms="3400">{total:.0f}</b>'
+        label = f"OSCE score {osce.total} of 100: {osce.grade}"
+        total = (
+            f'<span class="chip {_GRADE_TONE[osce.grade]}">{osce.grade}</span>'
+            f'<span><b data-count="{osce.total}" data-delay="900" data-ms="3400">{osce.total}</b>/100</span>'
+        )
     return f"""<section class="card ring rise" data-reveal="3200" aria-labelledby="h-ring">
 <svg id="ring-svg" class="radar" viewBox="-135 -135 270 270" role="img" aria-label="{label}">
-<g class="radar-base"><polygon class="radar-bg" points="{outline}"/>{grid}{spokes}</g>
-<g id="radar-data" class="radar-data" data-live>{history}</g>
+<g class="radar-base"><polygon class="radar-bg" points="{poly([R] * n)}"/>{grid}{spokes}</g>
+<g id="radar-data" class="radar-data" data-live>{shape}</g>
 {"".join(badges)}</svg>
 <div style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
-<div class="ring-head"><h2 id="h-ring" class="title-sm" title="Overall = mean of the measured scores. Voice scores need a voice call.">How it went</h2>
-<span class="ring-total" id="ring-total" data-live>{number}/100 overall</span></div>
-<ul class="ring-list">{"".join(items)}</ul>
+<div class="ring-head"><h2 id="h-ring" class="title-sm" title="Marked like a history-taking OSCE station: see the mark sheet below.">OSCE score</h2>
+<span class="ring-total" id="ring-total" data-live>{total}</span></div>
+<ul class="ring-list osce">{"".join(items)}</ul>
 </div></section>"""
+
+
+def _mark_sheet(osce: OsceScore) -> str:
+    """Every criterion with its points and the evidence, like an examiner's mark sheet."""
+    blocks = []
+    for x in osce.sections:
+        rows = []
+        for c in x.criteria:
+            if c.pending:
+                state, pts = "pend", '<b class="skel"></b>'
+            elif not c.assessed:
+                state, pts = "na", "<b>–</b>"
+            else:
+                state = ("full" if c.points >= c.max_points - 0.05 else
+                         "none" if c.points <= 0.05 else "part")  # fmt: skip
+                pts = f"<b>{fmt(c.points)}/{fmt(c.max_points)}</b>"
+            rows.append(
+                f'<li class="mark {state}"><span class="mark-text"><span>{escape(c.label)}</span>'
+                f'<span class="muted small">{escape(c.detail)}</span></span>{pts}</li>'
+            )
+        head = ("marking…" if x.pending else "not assessed" if x.percent is None
+                else f"{fmt(x.points)}/{fmt(x.assessed_max)}")  # fmt: skip
+        blocks.append(
+            f'<div class="mark-sec"><h3 class="eyebrow"><span>{escape(x.label)}</span>'
+            f'<span>{head}</span></h3><ul>{"".join(rows)}</ul></div>'
+        )
+    count = sum(len(x.criteria) for x in osce.sections)
+    summary = f"{count} criteria · " + ("marking…" if osce.pending else f"{osce.total}/100")
+    how = ("the OSCE examiner marked the consultation skills from the transcript"
+           if osce.examined else
+           "the consultation skills are estimated from how each of your turns came across")
+    return (
+        '<section class="card panel fold rise" data-reveal="350" aria-labelledby="h-marks">'
+        f'<details class="fx"><summary>{_chev(20)}'
+        '<h2 id="h-marks" class="title-sm">OSCE mark sheet</h2>'
+        f'<span class="muted small" id="marks-total" data-live>{summary}</span></summary>'
+        f'<div class="marks" id="marks-body" data-live>{"".join(blocks)}</div>'
+        '<p class="footnote marks-note" id="marks-note" data-live>History marks come from the '
+        "facts the patient told you (critical facts count three times, relevant twice; facts "
+        f"told unprompted half); {how}; voice and conduct come from the audio and safeguarding. "
+        "What couldn't be measured is left out and the total scaled to 100.</p>"
+        "</details></section>"
+    )
+
+
+def _turn_links(text: str) -> str:
+    """Escaped text with "turn 7" / "turns 3, 9" linked to the transcript."""
+    def link(m: re.Match) -> str:
+        nums = re.sub(r"\d+", lambda n: f'<a href="#t{n.group()}">{n.group()}</a>', m.group(2))
+        return m.group(1) + nums
+    return re.sub(r"(turns? )(\d+(?:(?:, | and |-|–)\d+)*)", link, escape(text))
+
+
+def _examiner_card(report: DebriefReport) -> str:
+    """The examiner's global rating and feedback; a loading circle while it marks."""
+    if report.status == "pending" and report.exam is None:
+        try:
+            since = datetime.fromisoformat(report.created_at).timestamp() * 1000
+        except ValueError:
+            since = 0
+        return (
+            '<section class="card exam rise" data-reveal="350" id="examiner" data-live role="status">'
+            f'<div class="exam-wait">{_loader(52)}<div>'
+            '<h2 class="title-sm">The examiner is marking your consultation</h2>'
+            '<p class="muted small" id="wait-note">It started when you ended the call and marks '
+            "introduction, communication and closing against the OSCE mark sheet. "
+            f'Working for <span data-since="{since:.0f}">0 s</span>.</p></div></div>'
+            '<span class="skel"></span><span class="skel"></span></section>'
+        )
+    exam = report.exam
+    if exam is None:
+        if not report.exam_error:
+            return '<span id="examiner" data-live hidden></span>'
+        return (
+            '<section class="card exam rise" data-reveal="350" id="examiner" data-live>'
+            """<h2 class="title-sm">The examiner couldn't mark this consultation</h2>"""
+            f'<p class="muted small">{escape(report.exam_error)}. Introduction, communication '
+            "and closing are estimated from how each of your turns came across instead.</p></section>"
+        )
+    rating = ""
+    if exam.global_rating:
+        label = RATINGS[exam.global_rating]
+        rating = (f'<span class="chip {_GRADE_TONE[label]}">Global rating: {label} '
+                  f"({exam.global_rating}/5)</span>")  # fmt: skip
+
+    def column(title: str, lines: list[str]) -> str:
+        items = "".join(f"<li>{_turn_links(x)}</li>" for x in lines) or "<li>–</li>"
+        return f'<div class="exam-col"><span class="eyebrow">{title}</span><ul>{items}</ul></div>'
+
+    return (
+        '<section class="card exam rise" data-reveal="350" id="examiner" data-live '
+        'aria-labelledby="h-exam">'
+        f'<div class="exam-head"><h2 id="h-exam" class="title-sm">Examiner\'s feedback</h2>{rating}</div>'
+        f'<div class="exam-cols">{column("What went well", exam.strengths)}'
+        f'{column("To work on", exam.improvements)}</div>'
+        f'<p class="muted small">Marked by {escape(exam.model)} in {exam.seconds:.0f} s, '
+        "starting the moment you ended the call.</p></section>"
+    )
 
 
 def _voice_line(d: DeliveryTurn | None) -> str:
@@ -931,38 +1126,13 @@ def _diagnosis_card(d: DiagnosisGrade | None) -> str:
 </section>"""
 
 
-def _waiting(report: DebriefReport) -> str:
-    """Stands where the LLM feedback will go (or says why it never will)."""
-    if report.status == "failed":
-        return (
-            '<section class="card panel rise" data-reveal="350" role="status">'
-            """<h2 class="title-sm">Feedback couldn't be generated</h2>"""
-            '<p class="muted small">The fact check failed, so History and the overall score are '
-            "missing. Everything else on this page is complete. The server log has the reason."
-            "</p></section>"
-        )
-    rows = "".join(
-        f'<li class="fact skel-fact rise" style="--d:{0.2 + i * 0.12:.2f}s" aria-hidden="true">'
-        '<span class="skel"></span><div><span class="skel"></span><span class="skel"></span>'
-        "</div></li>"
-        for i in range(min(report.overall.total, 5))
-    )
-    return (
-        '<section class="card panel rise" data-reveal="350" role="status">'
-        '<div class="panel-head"><h2 class="title-sm">Your feedback</h2>'
-        '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>In progress</span>'
-        '</div><p class="muted small" id="wait-note">Checking which of the '
-        f"{report.overall.total} hidden facts you uncovered. The rest of the page is ready to "
-        f'read.</p><ul class="fact-list">{rows}</ul></section>'
-    )
-
-
 def render_dashboard(
     report: DebriefReport, diagnosis: DiagnosisGrade | None = None, poll: str = ""
 ) -> str:
     """`poll`: where a pending page looks for the finished report (default: its own URL)."""
+    osce = osce_score(report, diagnosis)  # milliseconds; the examiner already ran (or runs)
     panels = []
-    for imp in Importance if report.status == "ready" else []:
+    for imp in Importance:
         group = [r for r in report.facts if r.importance == imp]
         if not group:
             continue
@@ -982,8 +1152,6 @@ def render_dashboard(
         )
     if tests := _tests_panel(report.orders, report.key_tests):
         panels.append(tests)
-    if report.status != "ready":
-        panels.append(_waiting(report))
     objectives = ""
     if report.learning_objectives:
         items = "".join(f"<li>{escape(x)}</li>" for x in report.learning_objectives)
@@ -1005,10 +1173,12 @@ def render_dashboard(
     )
     date = report.created_at[:16].replace("T", " ")
 
-    judged = (
-        f"Judged by {escape(report.model)}. Counts come from the case's importance labels; "
-        "quotes marked ⚠ could not be matched to the transcript. "
-        if report.status == "ready" else ""
+    judged = f"Facts judged by {escape(report.model)}"
+    if report.exam:
+        judged += f", consultation skills by {escape(report.exam.model)} as the OSCE examiner"
+    judged += (
+        ". Counts come from the case's importance labels; quotes marked ⚠ could not be "
+        "matched to the transcript. "
     )
     polling = f' data-poll="{escape(poll)}"' if report.status == "pending" else ""
     title = " ".join(
@@ -1027,8 +1197,11 @@ def render_dashboard(
 </div>
 </div>
 
-{_score_ring(report.ring or ring_scores(report.overall, report.feelings, report.delivery),
-             report.status)}
+{_osce_card(osce)}
+
+{_examiner_card(report)}
+
+{_mark_sheet(osce)}
 
 {_diagnosis_card(diagnosis)}
 
@@ -1080,10 +1253,9 @@ def render_index(sessions: list[str]) -> str:
 def render_pending() -> str:
     """Shown for the moment before the call's data is saved; reloads itself."""
     body = (
-        '<main class="wrap"><div class="card empty">'
-        '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>Preparing</span>'
+        f'<main class="wrap"><div class="card empty loading-page" role="status">{_loader(56)}'
         '<h1 class="title-sm">Your debrief is being prepared</h1>'
-        '<p class="muted">This takes a few seconds after the consultation ends. '
-        "The page refreshes on its own.</p></div></main>"
+        '<p class="muted">Saving the consultation. The page opens on its own in a moment.</p>'
+        "</div></main>"
     )
     return _page("Preparing debrief", body, '<meta http-equiv="refresh" content="1">')

@@ -265,9 +265,10 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
     store = ConversationStore(settings.conversations_db)
     save = persist_transcript(assistant_aggregator, context, store, session)
     tracker = None
+    fact_checks: set[asyncio.Task] = set()
     if settings.facts_tracking:
         tracker = FactTracker(session.case, create_fact_llm(settings), session.unlocked_facts)
-        track_facts(
+        fact_checks = track_facts(
             assistant_aggregator,
             context,
             tracker,
@@ -330,7 +331,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
                 feelings=mind.state if mind else None,
                 delivery=delivery.meter.close(),
                 orders=orders,
-                facts=tracker.saved() if tracker else [],
+                # The method, not a snapshot: a check of the last reply may still be
+                # running; the debrief waits for it while the examiner marks.
+                facts=tracker.saved if tracker else [],
+                background=fact_checks,
+                flags=safeguard.session_flags.all_flags if safeguard else [],
                 trace_parent=conversation_trace.get("ctx"),
             )
             if report:

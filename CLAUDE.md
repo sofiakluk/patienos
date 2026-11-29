@@ -66,9 +66,12 @@ members, contact person). Mentors are on site all weekend.
 | `evals/generic.json`, `evals/<case_id>.json` | Fixed eval scenarios. Every hidden fact must be covered by a `reveal` turn (a test enforces it) |
 | `src/patienos/feelings.py` | 0-100 feelings engine (trust, fear, anger, sadness, shame, confusion, hope, energy): flash + mood, loss aversion, scars, gates on guarded facts, answer length, moments |
 | `src/patienos/appraisal.py` | LLM that classifies each doctor turn into events that drive the feelings |
-| `src/patienos/delivery.py` | How the doctor speaks, per turn: loudness vs. calibration, wpm/pauses (Deepgram word times), talking over the patient, tone (Pipecat Voice Reader). Feeds audio events into the feelings and the debrief score ring |
+| `src/patienos/delivery.py` | How the doctor speaks, per turn: loudness vs. calibration, wpm/pauses (Deepgram word times), talking over the patient, tone (Pipecat Voice Reader). Feeds audio events into the feelings and the OSCE mark sheet (voice and conduct, examiner prompt) |
 | `src/patienos/feelings_processor.py` | Pipecat processor: feelings in the voice bot + TTS emotion |
-| `src/patienos/debrief.py`, `dashboard.py` | Post-call debrief: facts uncovered + feelings chart, served at `/debrief/<id>`; `/debrief-test` = sample page without a call |
+| `src/patienos/debrief.py`, `dashboard.py` | Post-call debrief: OSCE score + mark sheet, examiner feedback, diagnosis, feelings chart, facts, served at `/debrief/<id>`; saved `pending` at hang-up, `ready` once the examiner is done (page polls); `/debrief-test` = sample page without a call |
+| `src/patienos/osce.py` | OSCE mark sheet, 100 points: facts (weighted) + examiner marks + measured voice/conduct + diagnosis + key tests + patient's trust; built at render time |
+| `src/patienos/examiner.py` | OSCE examiner (Sonnet): marks 12 consultation-skills items 0/1/2, global rating, strengths/improvements; starts at hang-up, runs while the student types the diagnosis |
+| `src/patienos/diagnosis.py`, `frontend/src/DiagnosisCard.tsx` | Suspected diagnosis typed after "End consultation", graded against `instructor_only.diagnosis` (`POST /api/conversations/{id}/diagnosis`) |
 | `src/patienos/tracing.py` | Langfuse / OpenTelemetry tracing |
 | `src/patienos/config.py` | Settings from env / `.env` |
 | `tests/` | pytest suite |
@@ -116,6 +119,8 @@ if `uv` is not on PATH.
 - `DEFAULT_CASE`, `DEFAULT_PERSONALITY`
 - `FEELINGS` (default `true`; `false` = old behaviour), `APPRAISAL_MODEL` (fast model for turn appraisal; empty = patient model)
 - `VOICE_TONE` (default `true`): tone of voice via Pipecat Voice Reader (local, `pipecat-ai[expressivity]`, model downloads from Hugging Face on first call); skipped if not installed
+- `DIAGNOSIS_MODEL`: grades the suspected diagnosis (empty = patient model)
+- `OSCE_EXAM` (default `true`), `OSCE_MODEL` (empty = patient model, Sonnet), `OSCE_EFFORT` (`low`), `OSCE_TIMEOUT_S` (60): the OSCE examiner; off or failed = skills estimated from per-turn events
 - `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST`: optional tracing
 
 ## Status vs. challenge
@@ -128,6 +133,7 @@ if `uv` is not on PATH.
 - [x] Emotion state: 8 feelings driving disclosure, behaviour and TTS emotion (Margaret, Sarah, Walter)
 - [x] Evaluation harness (`patienos-eval`)
 - [x] Delivery feedback: loudness, pace, pauses, interruptions, tone -> patient reacts + debrief score ring
+- [x] Feedback after the call: OSCE mark sheet (100 points) with an LLM examiner, suspected diagnosis graded against the case
 - [ ] Feedback coach, history extraction
 
 ## Known issues
@@ -136,6 +142,10 @@ if `uv` is not on PATH.
   POSIX shell script. Passes on Linux/macOS/WSL. The real CLI works.
 
 ## Feature log
+
+- 2026-11-29 · Fix: after skipping the diagnosis, the examiner's feedback swapped in invisible (a gap until reload): `_JS` `watch` now reveals a swapped-in section itself, and one replacing a visible section shows at once (`dashboard.py`).
+- 2026-11-29 · OSCE score replaces the debrief score ring (`osce.py`): mark sheet out of 100 like a history-taking station, with Sonnet as the OSCE examiner (`examiner.py`, `OSCE_*` vars). The exam starts at hang-up (`run_debrief` saves `pending`, then `ready`), so it marks while the student types the diagnosis (7-13 s measured); a student who skips sees the page at once, with a loading circle on the score and the examiner's feedback until `_JS` swaps the marks in. The debrief also waits for the last reply's fact check meanwhile (`bot.py` passes the tasks). No examiner = skills estimated from per-turn events. Tests run with `OSCE_EXAM=false`.
+- 2026-11-28 · Suspected diagnosis after "End consultation" (`DiagnosisCard.tsx`, `diagnosis.py`, `POST /api/conversations/{id}/diagnosis`): graded against `instructor_only.diagnosis` + differentials (verdict, closeness 0-100, short feedback), once per conversation, shown on the debrief. `DIAGNOSIS_MODEL`.
 
 - 2026-11-28 · Stefanos preferred the big animation back: lines below apply, except the radar, which only fades, grows once and eases to the History corner (`_JS` `morph`); no scan beam or burst.
 

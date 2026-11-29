@@ -11,6 +11,8 @@ from patienos.config import get_settings
 def _isolated_conversation_db(tmp_path, monkeypatch):
     """Tests never touch the real var/conversations.db."""
     monkeypatch.setenv("CONVERSATIONS_DB", str(tmp_path / "conversations.db"))
+    # The OSCE examiner is a real LLM call: tests that want it fake it and turn it on.
+    monkeypatch.setenv("OSCE_EXAM", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

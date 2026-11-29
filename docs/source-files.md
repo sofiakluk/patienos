@@ -22,6 +22,8 @@ patienos/
 │   ├── api.py                     HTTP API for a custom frontend
 │   ├── facts.py                   fact map: which facts the patient revealed
 │   ├── diagnosis.py               suspected diagnosis after the call, and its grade
+│   ├── osce.py                    OSCE mark sheet (100 points) for the debrief
+│   ├── examiner.py                OSCE examiner: marks the consultation skills
 │   ├── prompt.py                  renders the Jinja templates
 │   ├── prompts/*.j2               all prompt text
 │   ├── llm.py                     LLM provider registry
@@ -384,6 +386,78 @@ Langfuse session.
 - The text chat (`patienos-chat`) doesn't ask for a diagnosis.
 - The grade (and with it the case diagnosis) comes back to the browser: like the
   debrief, it is for the student who did the consultation.
+
+## `osce.py`: OSCE mark sheet
+
+**Purpose.** Marks the consultation out of 100 like a history-taking OSCE station:
+introduction 5, presenting complaint 25, background history 20, the patient's
+perspective (ICE) 10, communication 15, closing 5, diagnosis and tests 15, the
+patient's rating 5, plus a grade. History items come from the facts the live fact
+checker found; consultation-skills items from the OSCE examiner (`examiner.py`), or,
+without it, estimated from the appraiser's per-turn events; voice and conduct from
+the audio and safeguarding flags; then the diagnosis grade, key tests and trust. It
+runs when the dashboard is rendered (milliseconds). The README has the table.
+
+**Guarantees.**
+- The sheet adds up to 100, a model consultation scores 100 and an empty one fails
+  (`test_osce.py::test_a_model_consultation_scores_100_and_doing_nothing_fails`).
+- Every examiner item has a place on the sheet (`test_every_examiner_item_has_a_place_on_the_sheet`).
+- Examiner marks give the skills points, with their note and turns
+  (`test_examiner_marks_give_the_skills_points_with_their_evidence`).
+- Facts are weighted by importance; facts told unprompted earn half
+  (`test_facts_are_weighted_and_unprompted_ones_earn_half`).
+- While the examiner marks there is no total, but the facts, diagnosis and tests are
+  there (`test_while_the_examiner_marks_there_is_no_total_but_the_rest_is_there`).
+- Without the examiner, or for an item it skipped, the skills are estimated from the
+  turn events (`test_without_the_examiner_the_skills_are_estimated_from_turn_events`,
+  `test_an_item_the_examiner_skipped_is_estimated`).
+- Voice slips and safeguarding flags cost conduct marks; a very short consultation
+  can't earn the "nothing went wrong" marks in full
+  (`test_voice_and_safeguarding_cost_conduct_marks`,
+  `test_a_short_consultation_cannot_earn_the_nothing_went_wrong_marks_in_full`).
+- What couldn't be measured is left out and the total scaled
+  (`test_what_was_not_measured_is_left_out_and_the_total_scaled`).
+- Scoring and rendering take milliseconds (`test_scoring_and_rendering_take_milliseconds`).
+
+**Limitations.**
+- The grade bands are fixed; real OSCEs set each station's pass mark from the
+  cohort (borderline regression).
+- Without a diagnosis the student loses its 10 points, as in an OSCE.
+- The estimate (no examiner) can't judge identity, consent or the close; those
+  items are left out then.
+
+## `examiner.py`: OSCE examiner
+
+**Purpose.** Sonnet (`OSCE_MODEL`, default `LLM_MODEL`; prompt in
+`prompts/osce_examiner_*.j2`) marks the consultation skills from the transcript like an
+OSCE examiner: 12 items 0/1/2 with the turns that show them, a global rating 1-5, up to
+three strengths and three things to improve. It also sees the voice measurements and
+safeguarding flags, never the case's diagnosis. `run_debrief` starts it at hang-up, after
+saving a `pending` report, so it runs while the student types the diagnosis (7-13 s on
+the `claude` CLI); the page shows a loading circle where its marks go until the `ready`
+report is saved. Traced as an `osce_exam` evaluator.
+
+**Guarantees.**
+- It sees the transcript, the measured voice problems and the flags, not the answer;
+  every item is explained in its prompt
+  (`test_examiner.py::test_the_examiner_sees_the_transcript_and_the_measurements_but_not_the_answer`).
+- Only known items, scores 0-2 and turns within the transcript are kept; a reply
+  without marks is an error (`test_parse_exam_keeps_only_sensible_marks`).
+- The pending report is on disk before the examiner starts; the ready one has its marks
+  (`test_debrief_saves_pending_at_once_then_ready_with_the_exam`).
+- A failed or slow exam still gives a ready debrief, with the reason
+  (`test_a_failed_or_slow_exam_still_gives_a_ready_debrief`).
+- The debrief waits for the last reply's fact check while the examiner marks
+  (`test_the_debrief_waits_for_the_last_fact_check_while_the_examiner_marks`).
+- The page shows a loading circle until the marks are in, also before the first save
+  (`test_the_page_shows_a_loading_circle_until_the_examiner_is_done`).
+- Tests never call it for real (`OSCE_EXAM=false` in `conftest.py`).
+
+**Limitations.**
+- An LLM judgement: marks can differ between runs, though less than with a small model.
+- A student who skips the diagnosis waits for it (7-13 s, measured), with the rest of
+  the page readable meanwhile.
+- The page polls for up to 3 minutes; `OSCE_TIMEOUT_S` (60 s) ends the exam well before.
 
 ## `api.py`: HTTP API for a custom frontend
 

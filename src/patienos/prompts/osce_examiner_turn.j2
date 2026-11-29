@@ -1,0 +1,28 @@
+{#- One examiner call per consultation (patienos.examiner.examine). -#}
+<case>
+<setting>{{ case.setting }}</setting>
+<patient>{{ case.patient.name }}, {{ case.patient.age }}</patient>
+<chief_complaint>{{ case.presenting_complaint.chief_complaint }}</chief_complaint>
+</case>
+
+<transcript>
+{{ transcript }}
+</transcript>
+
+<measured_from_voice>
+{% for line in measured %}
+- {{ line }}
+{% else %}
+{{ "nothing notable" if voice else "a typed consultation: no voice measurements" }}
+{% endfor %}
+</measured_from_voice>
+
+<safeguarding_flags>
+{% for line in flags %}
+- {{ line }}
+{% else %}
+none
+{% endfor %}
+</safeguarding_flags>
+
+Mark the consultation. JSON object only.

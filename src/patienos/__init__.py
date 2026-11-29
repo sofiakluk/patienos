@@ -52,14 +52,14 @@ def _add_debrief_routes(settings) -> None:
     async def debrief_test(ready: bool = False) -> str:
         """A sample debrief (scripted talk, real feelings engine) to style the page without a call.
 
-        Plays the real flow: the page opens pending, then fetches `?ready=1`, which
-        answers after a pretend LLM wait.
+        Plays the real flow: the page opens pending (the examiner "marking"), then
+        fetches `?ready=1`, which answers with a scripted exam after a pretend wait.
         """
         report = sample_report(settings)
         if ready:
             await asyncio.sleep(5)
             return render_dashboard(report)
-        pending = report.model_copy(update={"status": "pending", "facts": []})
+        pending = report.model_copy(update={"status": "pending", "exam": None})
         return render_dashboard(pending, poll="/debrief-test?ready=1")
 
     @app.get("/debrief", response_class=HTMLResponse, include_in_schema=False)

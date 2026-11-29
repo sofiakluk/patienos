@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     debriefs_dir: Path = PROJECT_ROOT / "debriefs"
     # Grades the suspected diagnosis typed after the call (patienos.diagnosis).
     diagnosis_model: str | None = None  # empty = LLM_MODEL
+    # OSCE examiner (patienos.examiner): marks the consultation skills from the transcript.
+    # Starts at hang-up, so it works while the student types the diagnosis.
+    osce_exam: bool = True
+    osce_model: str | None = None  # empty = LLM_MODEL (Sonnet: thorough and steady)
+    osce_effort: str = "low"
+    osce_timeout_s: float = 60.0  # then the mark sheet estimates those items instead
 
     # --- Tracing (Langfuse via OpenTelemetry) ---
     langfuse_public_key: str | None = None

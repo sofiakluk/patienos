@@ -200,6 +200,39 @@ When a call ends (the voice client hangs up, or `/quit` in `patienos-chat`),
 Set `DEBRIEF_ENABLED=false` to turn it off. With `FACTS_TRACKING=false` there
 are no live checks, so every hidden fact shows as missed.
 
+**OSCE score.** The dashboard marks the consultation out of 100 like a
+history-taking OSCE station (`src/patienos/osce.py`), with a grade (Fail < 50,
+Borderline, Pass ≥ 60, Good ≥ 70, Excellent ≥ 80), the examiner's global rating
+and a mark sheet listing every criterion with its evidence:
+
+| Section | Points | From |
+|---|---|---|
+| Introduction | 5 | examiner: introduces self, confirms identity, purpose and consent, open question |
+| Presenting complaint | 25 | symptom facts found, weighted critical 3 / relevant 2 / background 1; told unprompted = half |
+| Background history | 20 | past, drug, allergy, family and social history facts, weighted the same way |
+| Patient's perspective (ICE) | 10 | examiner: explores ideas, concerns, expectations (4); ICE facts found (6) |
+| Communication | 15 | examiner: empathy, questioning, listening, clarity and signposting (13); measured: pace, loudness, tone, safeguarding flags (2) |
+| Closing | 5 | examiner: summarises, checks understanding, explains next steps |
+| Diagnosis and tests | 15 | the suspected diagnosis grade (closeness / 10); the case's key tests ordered |
+| Patient's rating | 5 | the simulated patient's trust at the end |
+
+**The examiner runs while the student types the diagnosis.** At hang-up
+`run_debrief` saves a `pending` report with everything measured, then
+`src/patienos/examiner.py` has Sonnet (`OSCE_MODEL`, default `LLM_MODEL`) mark the
+transcript like an OSCE examiner: 0/1/2 per consultation-skills item with the
+turns that show it, a global rating 1-5, and up to three strengths and three
+things to improve. It also gets the voice measurements and safeguarding flags.
+That took 7-13 s per consultation on the `claude` CLI, which the student spends
+typing the suspected diagnosis, so the debrief usually opens complete. If they
+skip it, the page opens at once anyway: everything measured is there, and the
+score and the examiner's feedback show a loading circle until the marks arrive
+(the page polls and swaps them in). Meanwhile the debrief also waits for the
+fact check of the patient's last reply, so its facts aren't lost. If the
+examiner fails or takes longer than `OSCE_TIMEOUT_S`, the skills items are
+estimated from the appraiser's per-turn events instead; `OSCE_EXAM=false` turns
+it off. The mark sheet itself is put together when the page is rendered (about
+a millisecond).
+
 **Suspected diagnosis.** After "End consultation" the web app asks the student
 for their suspected diagnosis. `src/patienos/diagnosis.py` grades it with one
 LLM call (`DIAGNOSIS_MODEL`, default `LLM_MODEL`) against the case's

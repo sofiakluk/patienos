@@ -57,7 +57,8 @@ export default function DiagnosisCard({ conversationId, debriefUrl, endedByItsel
         </h2>
         <p className="muted small">
           {endedByItself && "The consultation has ended. "}
-          Your answer is compared with the case diagnosis, and the grade is added to your debrief.
+          Your answer is compared with the case diagnosis. Meanwhile an examiner is already marking
+          your consultation against the OSCE mark sheet; both appear in your debrief.
         </p>
       </div>
       <div className="diagnosis-row">

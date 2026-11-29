@@ -93,6 +93,7 @@ async def _chat(case_id: str | None, personality_id: str | None) -> None:
                 personality_id=session.personality.personality_id,
                 feelings=mind.state if mind else None,
                 facts=tracker.saved() if tracker else [],
+                flags=safeguard.session_flags.all_flags if safeguard else [],
                 trace_parent=trace.set_span_in_context(conv_span),
             )
         except Exception as e:  # noqa: BLE001 - the chat itself already succeeded
