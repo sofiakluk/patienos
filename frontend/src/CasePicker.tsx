@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import {
   createConversation,
   initials,
@@ -20,6 +20,8 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
   const [loadError, setLoadError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  // After the first pick the details rebuild without the page-load delay.
+  const [switched, setSwitched] = useState(false);
 
   useEffect(() => {
     Promise.all([listCases(), listPersonalities()])
@@ -60,7 +62,15 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
 
       <main className="picker">
         <div className="picker-intro">
-          <h1 className="display">Who are you seeing today?</h1>
+          <h1 className="display">
+            {"Who are you seeing today?".split(" ").map((word, i) => (
+              <Fragment key={word}>
+                <span className="word" style={nth(i)}>
+                  {word}
+                </span>{" "}
+              </Fragment>
+            ))}
+          </h1>
           <p className="lead">
             Pick a patient. They only tell you what you ask about, so ask the right questions.
           </p>
@@ -71,20 +81,34 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
             Couldn't load the cases: {loadError}. Is the backend running (<code>uv run patienos</code>)?
           </p>
         )}
-        {!cases && !loadError && <p className="muted">Loading cases…</p>}
+        {!cases && !loadError && (
+          <div className="picker-layout" role="status">
+            <span className="sr-only">Loading cases…</span>
+            <div className="case-list">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="skel skel-row" style={nth(i)} aria-hidden="true" />
+              ))}
+            </div>
+            <span className="skel skel-preview" aria-hidden="true" />
+          </div>
+        )}
 
         {cases && (
           <div className="picker-layout">
             <section aria-label="Case list" className="case-list">
-              {cases.map((c) => {
+              {cases.map((c, i) => {
                 const on = c.case_id === caseId;
                 return (
                   <button
                     key={c.case_id}
                     type="button"
                     className={`case-row${on ? " is-selected" : ""}`}
+                    style={nth(i)}
                     aria-pressed={on}
-                    onClick={() => setCaseId(c.case_id)}
+                    onClick={() => {
+                      setSwitched(true);
+                      setCaseId(c.case_id);
+                    }}
                   >
                     <span className="avatar" aria-hidden="true">
                       {initials(c.patient.name)}
@@ -104,7 +128,9 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
             </section>
 
             {selected && (
-              <section aria-labelledby="preview-title" className="card preview">
+              <section aria-labelledby="preview-title" className={`card preview${switched ? " is-switched" : ""}`}>
+                {/* Keyed so the details build up again when another patient is picked. */}
+                <Fragment key={selected.case_id}>
                 <div className="preview-head">
                   <span className="avatar avatar-lg" aria-hidden="true">
                     {initials(selected.patient.name)}
@@ -189,6 +215,7 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
                     {startError}
                   </p>
                 )}
+                </Fragment>
               </section>
             )}
           </div>
@@ -199,3 +226,6 @@ export default function CasePicker({ onStart }: { onStart: (choice: StartChoice)
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Position in a staggered entrance (see "motion" in styles.css). */
+const nth = (i: number) => ({ "--i": i }) as CSSProperties;

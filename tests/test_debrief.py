@@ -127,7 +127,7 @@ def test_dashboard_renders_and_escapes():
     html = render_dashboard(r)
     critical = r.by_importance[Importance.critical]
     assert f"{critical.uncovered} of {critical.total} uncovered" in html
-    assert "<script>" not in html
+    assert "<script>x" not in html
     assert "not found verbatim" in html
 
 

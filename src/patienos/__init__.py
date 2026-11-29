@@ -39,6 +39,8 @@ def main() -> None:
 
 def _add_debrief_routes(settings) -> None:
     """Serve post-call dashboards: /debrief (list) and /debrief/{session_id}."""
+    import asyncio
+
     from fastapi.responses import HTMLResponse
     from pipecat.runner.run import app
 
@@ -47,9 +49,18 @@ def _add_debrief_routes(settings) -> None:
     from patienos.diagnosis import load_diagnosis
 
     @app.get("/debrief-test", response_class=HTMLResponse, include_in_schema=False)
-    async def debrief_test() -> str:
-        """A sample debrief (scripted talk, real feelings engine) to style the page without a call."""
-        return render_dashboard(sample_report(settings))
+    async def debrief_test(ready: bool = False) -> str:
+        """A sample debrief (scripted talk, real feelings engine) to style the page without a call.
+
+        Plays the real flow: the page opens pending, then fetches `?ready=1`, which
+        answers after a pretend LLM wait.
+        """
+        report = sample_report(settings)
+        if ready:
+            await asyncio.sleep(5)
+            return render_dashboard(report)
+        pending = report.model_copy(update={"status": "pending", "facts": []})
+        return render_dashboard(pending, poll="/debrief-test?ready=1")
 
     @app.get("/debrief", response_class=HTMLResponse, include_in_schema=False)
     async def debrief_index() -> str:
@@ -62,7 +73,7 @@ def _add_debrief_routes(settings) -> None:
     async def debrief_page(session_id: str) -> HTMLResponse:
         report = load_report(settings, session_id)
         if report is None:
-            # The extraction takes a few seconds after hang-up; the page reloads itself.
+            # Saved a moment after hang-up (facts still pending); the page reloads itself.
             return HTMLResponse(render_pending(), status_code=404)
         return HTMLResponse(render_dashboard(report, load_diagnosis(settings, session_id)))
 

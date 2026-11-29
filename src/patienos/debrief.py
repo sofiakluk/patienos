@@ -18,7 +18,8 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from loguru import logger
 from opentelemetry import trace
@@ -285,6 +286,8 @@ class DebriefReport(BaseModel):
     ring: list[RingSegment] = []
     orders: list[OrderedTest] = []  # tests ordered during the talk, in order
     key_tests: list[KeyTest] = []  # the case's key tests, ordered or not
+    # "pending": saved right after the call, facts still with the LLM (the page polls).
+    status: Literal["pending", "ready", "failed"] = "ready"
 
 
 def _norm(s: str) -> str:
@@ -313,19 +316,20 @@ def _verified(quote: str | None, turn: int | None, turns: list[Turn], speaker: s
 def score(
     case: PatientCase,
     turns: list[Turn],
-    extraction: Extraction,
+    extraction: Extraction | None,
     *,
     session_id: str,
     personality_id: str,
     model: str,
 ) -> DebriefReport:
-    judged = {j.fact_id: j for j in extraction.facts}
+    """`extraction=None` gives the pending report: everything known without the LLM."""
+    judged = {j.fact_id: j for j in extraction.facts} if extraction else {}
     unknown = set(judged) - {f.id for f in case.hidden_facts}
     if unknown:
         logger.warning(f"debrief: extractor returned unknown fact ids {sorted(unknown)}")
 
     results: list[FactResult] = []
-    for f in case.hidden_facts:
+    for f in case.hidden_facts if extraction else []:
         j = judged.get(f.id)
         if j is None:
             logger.warning(f"debrief: no judgement for {f.id}; counting it as missed")
@@ -337,13 +341,14 @@ def score(
         by_importance[imp] = Tally(uncovered=sum(r.uncovered for r in group), total=len(group))
 
     return DebriefReport(
+        status="ready" if extraction else "pending",
         session_id=session_id,
         case_id=case.case_id,
         case_title=case.title,
         personality_id=personality_id,
         created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         model=model,
-        overall=Tally(uncovered=sum(r.uncovered for r in results), total=len(results)),
+        overall=Tally(uncovered=sum(r.uncovered for r in results), total=len(case.hidden_facts)),
         by_importance=by_importance,
         facts=results,
         transcript=turns,
@@ -455,10 +460,8 @@ async def run_debrief(
         span.set_attribute("langfuse.observation.metadata.unverified_quotes", unverified)
         if unverified:  # a quote the model couldn't back with the transcript
             span.set_attribute("langfuse.observation.level", "WARNING")
-    out = settings.debriefs_dir
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{_safe(session_id)}.json").write_text(report.model_dump_json(indent=2), "utf-8")
-    html_path = out / f"{_safe(session_id)}.html"
+    _save(settings, report)
+    html_path = settings.debriefs_dir / f"{_safe(session_id)}.html"
     html_path.write_text(render_dashboard(report), "utf-8")
     logger.info(
         f"debrief {session_id}: {report.overall.uncovered}/{report.overall.total} hidden facts "
@@ -469,6 +472,12 @@ async def run_debrief(
 
 def _safe(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", session_id)
+
+
+def _save(settings: Settings, report: DebriefReport) -> None:
+    settings.debriefs_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.debriefs_dir / f"{_safe(report.session_id)}.json"
+    path.write_text(report.model_dump_json(indent=2), "utf-8")
 
 
 def load_report(settings: Settings, session_id: str) -> DebriefReport | None:
