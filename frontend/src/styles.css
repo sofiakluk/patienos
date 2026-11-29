@@ -113,10 +113,39 @@ code { font-size: 0.95em; }
 .alert { background: var(--red-tint); color: var(--red-ink); border: 1px solid #f4c3bd; }
 .notice { background: var(--blue-tint); color: var(--blue-ink); border: 1px solid var(--blue-soft); }
 .banner { margin: 16px var(--gutter) 0; }
-.ended-banner {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-}
 .btn-primary.btn-sm { min-height: 40px; padding: 0 18px; font-size: 15px; }
+.chip-green { background: var(--green-tint); color: var(--green-ink); }
+.chip-amber { background: var(--amber-tint); color: var(--amber-ink); }
+
+/* ---- suspected diagnosis, after the call (DiagnosisCard) ---- */
+.diagnosis { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
+.diagnosis-head { display: flex; flex-direction: column; gap: 4px; }
+.diagnosis-head p { margin: 0; }
+.diagnosis-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.diagnosis-field { flex: 1 1 320px; min-width: 0; }
+.diagnosis-field input {
+  width: 100%; min-height: 48px; padding: 0 18px; border-radius: 999px;
+  border: 1.5px solid var(--line); background: var(--bg);
+}
+.diagnosis-field input:focus { outline: none; border-color: var(--blue); background: var(--surface); }
+.diagnosis-skip { align-self: flex-start; color: var(--muted); }
+.diagnosis-result-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+}
+.diagnosis-result-head h2:focus { outline: none; }
+.diagnosis-score { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.diagnosis-score b {
+  font-family: var(--font-display); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.diagnosis-bar { flex: 0 1 280px; height: 10px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+.diagnosis-bar i { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
+.diagnosis-feedback { margin: 0; font-size: 16px; line-height: 1.5; max-width: 760px; }
+.diagnosis-case {
+  padding: 12px 14px; border-radius: 12px; background: var(--bg);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.diagnosis-case p { margin: 0; font-size: 15px; line-height: 1.45; }
+.diagnosis-actions { display: flex; justify-content: flex-end; }
 
 fieldset.choice { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset.choice legend { padding: 0; margin-bottom: 8px; }

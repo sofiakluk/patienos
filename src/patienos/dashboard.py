@@ -27,6 +27,7 @@ from patienos.debrief import (
     ring_scores,
 )
 from patienos.delivery import FAST_WPM, LOUD_DB, QUIET_DB, DeliveryTurn
+from patienos.diagnosis import DiagnosisGrade, Verdict
 from patienos.facts import CATEGORY_LABELS
 from patienos.investigations import OrderedTest
 from patienos.models import FEELINGS, Importance
@@ -78,6 +79,8 @@ font-size:13px;font-weight:600;background:var(--fill);color:var(--muted);white-s
 .chip .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
 .chip-blue{background:var(--blue-tint);color:var(--blue-ink)}
 .chip-red{background:var(--red-tint);color:var(--red-ink)}
+.chip-green{background:var(--green-tint);color:var(--green-ink)}
+.chip-amber{background:var(--amber-tint);color:var(--amber-ink)}
 .badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;flex-shrink:0;
 background:var(--bg);color:var(--muted)}
 
@@ -122,6 +125,20 @@ grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 .ring-list i{display:inline-grid;place-items:center;margin-right:6px;color:var(--seg,var(--muted))}
 .ring-list .na i{color:var(--muted)}
 .voice{display:block;margin-top:2px;font-size:12px;color:var(--muted);text-align:right}
+
+.dx{padding:clamp(18px,2.5vw,24px);display:flex;flex-direction:column;gap:14px}
+.dx-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.dx-score{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.dx-score b{font:700 34px var(--font-display);font-variant-numeric:tabular-nums}
+.dx-score .of{color:var(--muted);font-size:13px;font-weight:500}
+.dx-bar{flex:0 1 320px;height:10px;border-radius:999px;background:var(--fill);overflow:hidden}
+.dx-bar i{display:block;height:100%;border-radius:999px;background:var(--blue)}
+.dx-feedback{margin:0;font-size:16px;line-height:1.5;max-width:780px}
+.dx-grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px}
+.dx-box{flex:1 1 280px;min-width:0;padding:12px 14px;border-radius:12px;background:var(--bg);
+display:flex;flex-direction:column;gap:4px}
+.dx-box p{margin:0;font-size:15px;line-height:1.45}
+.dx-said{font-weight:600}
 .voice .flag{color:var(--red-ink);font-weight:600}
 
 .layout{display:flex;flex-wrap:wrap;align-items:flex-start;gap:20px}
@@ -664,7 +681,39 @@ def _voice_line(d: DeliveryTurn | None) -> str:
     return f'<span class="voice">{" · ".join(bits)}</span>' if bits else ""
 
 
-def render_dashboard(report: DebriefReport) -> str:
+_VERDICTS = {
+    Verdict.correct: ("Correct", "chip-green"),
+    Verdict.partially_correct: ("Partly correct", "chip-amber"),
+    Verdict.differential: ("A differential", "chip-amber"),
+    Verdict.incorrect: ("Incorrect", "chip-red"),
+}
+
+
+def _diagnosis_card(d: DiagnosisGrade | None) -> str:
+    """The suspected diagnosis the student typed after the call, and its grade."""
+    if d is None:
+        return ""
+    label, tone = _VERDICTS[d.verdict]
+    diffs = (
+        f'<p class="muted small">Differentials: {escape(", ".join(d.differentials))}</p>'
+        if d.differentials
+        else ""
+    )
+    return f"""<section class="card dx" aria-labelledby="h-dx">
+<div class="dx-head"><h2 id="h-dx" class="title-sm">Your diagnosis</h2>
+<span class="chip {tone}">{label}</span></div>
+<div class="dx-score"><span><b>{d.closeness}</b><span class="of">/100</span></span>
+<div class="dx-bar" role="img" aria-label="{d.closeness} of 100"><i style="width:{d.closeness}%"></i></div>
+</div>
+<p class="dx-feedback">{escape(d.feedback)}</p>
+<div class="dx-grid">
+<div class="dx-box"><span class="eyebrow">You said</span><p class="dx-said">{escape(d.text)}</p></div>
+<div class="dx-box"><span class="eyebrow">Case diagnosis</span><p>{escape(d.case_diagnosis)}</p>{diffs}</div>
+</div>
+</section>"""
+
+
+def render_dashboard(report: DebriefReport, diagnosis: DiagnosisGrade | None = None) -> str:
     panels = []
     for imp in Importance:
         group = [r for r in report.facts if r.importance == imp]
@@ -715,6 +764,8 @@ def render_dashboard(report: DebriefReport) -> str:
 </div>
 
 {_score_ring(report.ring or ring_scores(report.overall, report.feelings, report.delivery))}
+
+{_diagnosis_card(diagnosis)}
 
 {_feelings_chart(report.feelings, report.transcript)}
 

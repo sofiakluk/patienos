@@ -72,6 +72,22 @@ export type OrderedTest = {
 /** RTVI server message with the tests ordered so far, sent on (re)connect. */
 export type OrdersMessage = { type: "orders"; orders: OrderedTest[] };
 
+export type DiagnosisVerdict = "correct" | "partially_correct" | "differential" | "incorrect";
+
+/** The suspected diagnosis typed after the consultation, graded against the case. */
+export type DiagnosisGrade = {
+  text: string;
+  verdict: DiagnosisVerdict;
+  /** How close the student got, 0-100. */
+  closeness: number;
+  /** One or two sentences to the student. */
+  feedback: string;
+  case_diagnosis: string;
+  differentials: string[];
+  model: string;
+  graded_at: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -91,6 +107,13 @@ export const createConversation = (case_id: string, personality_id: string) =>
   request<Conversation>("/api/conversations", {
     method: "POST",
     body: JSON.stringify({ case_id, personality_id }),
+  });
+
+/** Grade the suspected diagnosis (once per conversation; takes a few seconds). */
+export const submitDiagnosis = (conversationId: string, diagnosis: string) =>
+  request<DiagnosisGrade>(`/api/conversations/${encodeURIComponent(conversationId)}/diagnosis`, {
+    method: "POST",
+    body: JSON.stringify({ diagnosis }),
   });
 
 export function initials(name: string): string {

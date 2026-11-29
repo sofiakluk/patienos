@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     messages       TEXT NOT NULL DEFAULT '[]',
     facts          TEXT NOT NULL DEFAULT '[]',
     orders         TEXT NOT NULL DEFAULT '[]',
+    diagnosis      TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 )
@@ -65,13 +66,16 @@ class ConversationStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute(_SCHEMA)
-            # Older databases lack the columns added later (fact map, ordered tests).
+            # Older databases lack the columns added later (fact map, ordered tests,
+            # suspected diagnosis).
             columns = {row["name"] for row in db.execute("PRAGMA table_info(conversations)")}
             for column in ("facts", "orders"):
                 if column not in columns:
                     db.execute(
                         f"ALTER TABLE conversations ADD COLUMN {column} TEXT NOT NULL DEFAULT '[]'"
                     )
+            if "diagnosis" not in columns:  # NULL until the student gives one
+                db.execute("ALTER TABLE conversations ADD COLUMN diagnosis TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)
@@ -94,7 +98,8 @@ class ConversationStore:
     def get(self, conversation_id: str) -> dict | None:
         with self._connect() as db:
             row = db.execute(
-                f"SELECT {_SUMMARY}, messages, facts, orders FROM conversations WHERE id = ?",
+                f"SELECT {_SUMMARY}, messages, facts, orders, diagnosis FROM conversations"
+                " WHERE id = ?",
                 (conversation_id,),
             ).fetchone()
         if row is None:
@@ -103,6 +108,8 @@ class ConversationStore:
         conversation["messages"] = json.loads(conversation["messages"])
         conversation["facts"] = json.loads(conversation["facts"])
         conversation["orders"] = json.loads(conversation["orders"])
+        diagnosis = conversation["diagnosis"]
+        conversation["diagnosis"] = json.loads(diagnosis) if diagnosis else None
         return conversation
 
     def list(self, user_id: str | None = None) -> list[dict]:
@@ -143,3 +150,17 @@ class ConversationStore:
                 "UPDATE conversations SET orders = ?, updated_at = ? WHERE id = ?",
                 (json.dumps(orders), datetime.now(UTC).isoformat(), conversation_id),
             )
+
+    def save_diagnosis(self, conversation_id: str, diagnosis: dict) -> bool:
+        """Save the graded suspected diagnosis (patienos.diagnosis.DiagnosisGrade dump).
+
+        Only the first one counts: returns False, and changes nothing, if the
+        conversation already has one.
+        """
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE conversations SET diagnosis = ?, updated_at = ?"
+                " WHERE id = ? AND diagnosis IS NULL",
+                (json.dumps(diagnosis), datetime.now(UTC).isoformat(), conversation_id),
+            )
+        return cursor.rowcount == 1

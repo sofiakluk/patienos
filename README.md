@@ -200,6 +200,16 @@ When a call ends (the voice client hangs up, or `/quit` in `patienos-chat`),
 Set `DEBRIEF_ENABLED=false` to turn it off. With `FACTS_TRACKING=false` there
 are no live checks, so every hidden fact shows as missed.
 
+**Suspected diagnosis.** After "End consultation" the web app asks the student
+for their suspected diagnosis. `src/patienos/diagnosis.py` grades it with one
+LLM call (`DIAGNOSIS_MODEL`, default `LLM_MODEL`) against the case's
+`instructor_only.diagnosis` and differentials: a verdict (correct, partly
+correct, a differential, incorrect), how close it was from 0 to 100, and one or
+two sentences of feedback. The student sees the grade at once, and it is saved
+with the conversation and shown on the debrief dashboard. One answer per
+consultation: the grade shows the case diagnosis. The text chat doesn't ask for
+one.
+
 ## LLM settings (Claude Sonnet 5.5)
 
 `llm.py` returns a stock Pipecat `AnthropicLLMService`. That keeps token

@@ -27,6 +27,7 @@ Frontend                                     Backend (localhost:7860)
   │ ◀════ WebRTC: audio both ways + RTVI data channel ════▶  bot loads the conversation
   │       (transcripts, speaking events, typed text)        and saves after every reply
   │ hang up
+  │ POST /api/conversations/{id}/diagnosis ▶ grade of the suspected diagnosis (once)
   │ GET  /api/conversations?user_id=... ───▶ list with message_count
   │ GET  /api/conversations/{id} ──────────▶ transcript
   │ POST /start {conversation_id} again ───▶ resumes the same conversation
@@ -151,6 +152,43 @@ above.
 One [conversation](#conversation-object), including `messages`. Returns `404` for an
 unknown id.
 
+### `POST /api/conversations/{id}/diagnosis`
+
+The student's suspected diagnosis, sent after the call ends. It is graded at once
+against the case's diagnosis and differentials (`DIAGNOSIS_MODEL`, default
+`LLM_MODEL`; about 3 s), saved with the conversation, and shown on the debrief
+dashboard as well.
+
+```json
+{ "diagnosis": "Coeliac disease" }
+```
+
+Returns `200` with the grade:
+
+```json
+{
+  "text": "Coeliac disease",
+  "verdict": "correct",
+  "closeness": 95,
+  "feedback": "Spot on. You linked iron deficiency that resisted oral iron with the gut symptoms...",
+  "case_diagnosis": "Coeliac disease (undiagnosed for ~3 years; ...)",
+  "differentials": ["Irritable bowel syndrome", "..."],
+  "model": "claude-sonnet-5-5",
+  "graded_at": "2026-11-29T10:12:03+00:00"
+}
+```
+
+| Field | |
+|---|---|
+| `verdict` | `correct`, `partially_correct` (right track, not the diagnosis itself), `differential` (an alternative a clinician would consider instead) or `incorrect` |
+| `closeness` | How close the student got, 0 to 100. A `correct` verdict is at least 80, an `incorrect` one at most 30. |
+| `feedback` | One or two short sentences to the student |
+
+One diagnosis per conversation: the grade shows the case diagnosis, so it can't be
+changed. Errors: `404` unknown conversation; `409` already graded, or the patient
+hasn't spoken yet; `422` empty or longer than 300 characters; `502` the grading call
+failed (nothing is saved, so the student can send it again).
+
 ### Conversation object
 
 | Field | Type | |
@@ -163,6 +201,7 @@ unknown id.
 | `message_count` | int | Number of entries in `messages` |
 | `facts` | array | Only on `GET /api/conversations/{id}` and `POST`. Revealed facts in reveal order, each `{"id": "...", "asked": true \| false}` (see [fact map](#fact-map)). Conversations saved before `asked` existed hold plain id strings; treat those as asked. |
 | `messages` | array | Only on `GET /api/conversations/{id}` and `POST`. Each entry is `{"role": "user" \| "assistant", "content": "..."}`, where `user` is the doctor and `assistant` the patient. |
+| `diagnosis` | object \| null | Only on `GET /api/conversations/{id}` and `POST`. The graded suspected diagnosis (see [above](#post-apiconversationsiddiagnosis)), `null` until the student gives one. |
 
 ```json
 "messages": [
@@ -378,6 +417,7 @@ in parallel with the patient's reply. When a message is not `ok`, the bot sends:
 |---|---|---|
 | `/api/...` | `404` | `{"detail": "unknown conversation 'x'"}` or the reason for a bad id |
 | `/api/...` | `422` | FastAPI validation details |
+| `/api/conversations/{id}/diagnosis` | `409`, `422`, `502` | `{"detail": "..."}`, a sentence that can be shown to the student |
 | `/sessions/{id}/...` | `404` | `Invalid or not-yet-ready session_id` (plain text) |
 | `/sessions/{id}/api/offer` | `400` | `Invalid WebRTC request` (plain text) |
 | Bot startup (bad id) | none | The call closes; the reason is in the server log |

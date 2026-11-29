@@ -21,6 +21,7 @@ patienos/
 │   ├── store.py                   conversation storage (SQLite)
 │   ├── api.py                     HTTP API for a custom frontend
 │   ├── facts.py                   fact map: which facts the patient revealed
+│   ├── diagnosis.py               suspected diagnosis after the call, and its grade
 │   ├── prompt.py                  renders the Jinja templates
 │   ├── prompts/*.j2               all prompt text
 │   ├── llm.py                     LLM provider registry
@@ -348,6 +349,41 @@ reply). The debrief lists the orders and the key tests that were missed.
 - Images are served openly at `/media` (see `api.md`).
 - Images from MultiCaRe (`scripts/multicare_match.py`) belong to other real
   patients and are small (about 350 px); a person picks one whose caption fits.
+
+## `diagnosis.py`: suspected diagnosis after the call
+
+**Purpose.** After "End consultation" the web app asks for the student's suspected
+diagnosis (`POST /api/conversations/{id}/diagnosis`). One LLM call (prompt in
+`prompts/diagnosis_grader_*.j2`, `DIAGNOSIS_MODEL`, default `LLM_MODEL`) compares it
+with the case's `instructor_only.diagnosis` and differentials, and returns a verdict
+(`correct`, `partially_correct`, `differential`, `incorrect`), how close it was
+(0-100) and one or two sentences of feedback. The grade is saved with the
+conversation (`diagnosis` column), shown to the student at once and on the debrief
+dashboard, and traced as a `diagnosis_grade` evaluator in the conversation's
+Langfuse session.
+
+**Guarantees.**
+- The grader sees the case diagnosis and differentials; the student's text is
+  escaped, so it can't open or close the prompt's tags
+  (`test_diagnosis.py::test_prompt_holds_the_case_answer_and_escapes_the_student_text`).
+- The verdict and the number never contradict: `correct` is at least 80, `incorrect`
+  at most 30; replies without a usable grade are errors, never a made-up grade
+  (`test_parse_grade_reads_json_and_keeps_label_and_number_consistent`,
+  `test_unusable_replies_are_grading_errors`).
+- One diagnosis per conversation, so it can't be changed after the case diagnosis is
+  shown, and none before the patient has spoken
+  (`test_the_diagnosis_cannot_be_changed_once_graded`, `test_api_rejects_what_it_cannot_grade`).
+- A failed grading call saves nothing and can be retried
+  (`test_a_failed_grade_saves_nothing_and_can_be_retried`).
+- Old databases get the `diagnosis` column (`test_old_databases_get_the_diagnosis_column`).
+
+**Limitations.**
+- An LLM judgement: the verdict and closeness can be off, especially for answers
+  between two categories. Checked by hand on the three cases.
+- The student can skip it; the debrief then has no diagnosis card.
+- The text chat (`patienos-chat`) doesn't ask for a diagnosis.
+- The grade (and with it the case diagnosis) comes back to the browser: like the
+  debrief, it is for the student who did the consultation.
 
 ## `api.py`: HTTP API for a custom frontend
 

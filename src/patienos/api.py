@@ -6,6 +6,7 @@
     POST /api/conversations                 new conversation  {case_id?, personality_id?, user_id?}
     GET  /api/conversations?user_id=...     previous conversations, newest first
     GET  /api/conversations/{id}            one conversation with its transcript
+    POST /api/conversations/{id}/diagnosis  grade the suspected diagnosis  {diagnosis}
 
 Voice then connects through the runner: `POST /start` with
 `{"transport": "webrtc", "body": {"conversation_id": id}}`. The same call
@@ -17,15 +18,18 @@ Case listings show only what a trainee may see before the consultation: never
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from loguru import logger
 from pydantic import BaseModel
 
 from patienos.config import Settings, get_settings
+from patienos.diagnosis import MAX_LENGTH, GradingError, clean, grade
 from patienos.facts import case_facts
 from patienos.investigations import load_catalogue
-from patienos.models import load_case, load_personality
+from patienos.models import load_case, load_personality, resolve
 from patienos.session import start_conversation
 from patienos.store import ConversationStore
 
@@ -36,6 +40,13 @@ class NewConversation(BaseModel):
     case_id: str | None = None
     personality_id: str | None = None
     user_id: str | None = None
+
+
+class SuspectedDiagnosis(BaseModel):
+    diagnosis: str
+
+
+GRADE_TIMEOUT_S = 90  # the grade is one short LLM call; the claude CLI adds its start-up
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -111,3 +122,38 @@ def get_conversation(conversation_id: str, store: StoreDep) -> dict:
     if conversation is None:
         raise HTTPException(404, f"unknown conversation {conversation_id!r}")
     return conversation
+
+
+@router.post("/conversations/{conversation_id}/diagnosis")
+async def submit_diagnosis(
+    conversation_id: str, body: SuspectedDiagnosis, settings: SettingsDep, store: StoreDep
+) -> dict:
+    """Grade the student's suspected diagnosis against the case, save and return the grade.
+
+    Once per conversation, and only after the patient has said something: the
+    grade shows the case diagnosis.
+    """
+    conversation = store.get(conversation_id)
+    if conversation is None:
+        raise HTTPException(404, f"unknown conversation {conversation_id!r}")
+    text = clean(body.diagnosis)
+    if not text:
+        raise HTTPException(422, "Type a diagnosis first.")
+    if len(text) > MAX_LENGTH:
+        raise HTTPException(422, f"Keep the diagnosis under {MAX_LENGTH} characters.")
+    if conversation["diagnosis"]:
+        raise HTTPException(409, "This consultation already has a graded diagnosis.")
+    if not any(m["role"] == "assistant" for m in conversation["messages"]):
+        raise HTTPException(409, "There is nothing to grade yet: the patient hasn't spoken.")
+    case = load_case(resolve(settings.cases_dir, conversation["case_id"]))
+    try:
+        result = await asyncio.wait_for(
+            grade(settings, case, text, session_id=conversation_id), GRADE_TIMEOUT_S
+        )
+    except (GradingError, TimeoutError) as e:
+        logger.warning(f"Conversation {conversation_id}: diagnosis not graded: {e!r}")
+        raise HTTPException(502, "Your diagnosis could not be graded. Please try again.") from None
+    saved = result.model_dump(mode="json")
+    if not store.save_diagnosis(conversation_id, saved):  # another request got there first
+        raise HTTPException(409, "This consultation already has a graded diagnosis.")
+    return saved

@@ -9,6 +9,7 @@ import {
   type SafeguardCategory,
   type SafeguardFlag,
 } from "./api";
+import DiagnosisCard from "./DiagnosisCard";
 import { ArrowIcon, CheckCircleIcon, MicIcon, MicOffIcon, UnlockIcon, WarningIcon } from "./icons";
 import { useConsultation, type Status } from "./useConsultation";
 
@@ -28,7 +29,9 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
   // (run_debrief skips a conversation without a patient turn), so only then is
   // there a debrief to open; otherwise its page would say "preparing" forever.
   const hasDebrief = c.messages.some((m) => m.role === "patient" && m.text.trim() !== "");
-  const [leaving, setLeaving] = useState(false); // "End consultation" clicked: on the way out
+  const [leaving, setLeaving] = useState(false); // "End consultation" clicked: hanging up
+  const [endedByStudent, setEndedByStudent] = useState(false);
+  const over = c.status === "ended" || endedByStudent;
   const live = c.status === "ready";
   const sources = imageSources(c.orders);
 
@@ -45,21 +48,23 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
     await c.sendText(text);
   }
 
-  // Ending goes straight to the debrief, which shows "being prepared" and reloads
-  // itself until the report is ready. Before the patient has replied there is
-  // nothing to grade (no report is ever written), so it goes back to the cases instead.
-  // After an error or a server-side hang-up, the same button leads back to the cases.
+  // Ending stays on this screen and asks for the suspected diagnosis (DiagnosisCard),
+  // which links on to the debrief. Before the patient has replied there is nothing
+  // to grade (no report is ever written), so it goes back to the cases instead.
+  // Once the call is over, the same button leads back to the cases.
   async function endOrLeave() {
-    if (c.status === "ended" || c.status === "error") {
+    if (over || c.status === "error") {
       onLeave();
       return;
     }
-    // Hanging up flips the status to "ended" a moment before the page changes;
-    // without this the "consultation has ended" banner flashes up in between.
+    // Hanging up flips the status to "ended" a moment before we go back to the
+    // cases; without this the "no debrief" notice flashes up in between.
     setLeaving(true);
     await c.end();
-    if (hasDebrief) window.location.assign(debriefUrl(conversationId));
-    else onLeave();
+    if (hasDebrief) {
+      setEndedByStudent(true);
+      setLeaving(false);
+    } else onLeave();
   }
 
   return (
@@ -80,11 +85,7 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
         </span>
         <StatusChip status={c.status} patientSpeaking={c.patientSpeaking} doctorSpeaking={c.doctorSpeaking} />
         <button type="button" className="btn-dark" onClick={endOrLeave} disabled={leaving}>
-          {leaving
-            ? "Ending…"
-            : c.status === "ended" || c.status === "error"
-              ? "Back to cases"
-              : "End consultation"}
+          {leaving ? "Ending…" : over || c.status === "error" ? "Back to cases" : "End consultation"}
         </button>
       </header>
 
@@ -93,22 +94,19 @@ export default function Session({ conversationId, preview, voice, onLeave }: Pro
           {c.error} Check that the backend is running and its API keys are set, then try again.
         </p>
       )}
-      {/* Only when the call ended by itself (connection lost, server hung up). */}
-      {c.status === "ended" && !leaving && (
-        <div className="notice banner ended-banner" role="status">
-          <span>
-            {hasDebrief
-              ? "The consultation has ended. Your debrief is ready in a few seconds."
-              : "The consultation has ended before the patient replied, so there is no debrief."}
-          </span>
-          {hasDebrief && (
-            <a className="btn-primary btn-sm" href={debriefUrl(conversationId)}>
-              View debrief
-              <ArrowIcon />
-            </a>
-          )}
-        </div>
-      )}
+      {over &&
+        !leaving &&
+        (hasDebrief ? (
+          <DiagnosisCard
+            conversationId={conversationId}
+            debriefUrl={debriefUrl(conversationId)}
+            endedByItself={!endedByStudent}
+          />
+        ) : (
+          <p className="notice banner" role="status">
+            The consultation has ended before the patient replied, so there is no debrief.
+          </p>
+        ))}
 
       <div className="session-layout">
         <div className="session-side">

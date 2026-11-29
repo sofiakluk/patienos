@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     # --- Post-call debrief (see patienos.debrief): built from the live fact checks ---
     debrief_enabled: bool = True
     debriefs_dir: Path = PROJECT_ROOT / "debriefs"
+    # Grades the suspected diagnosis typed after the call (patienos.diagnosis).
+    diagnosis_model: str | None = None  # empty = LLM_MODEL
 
     # --- Tracing (Langfuse via OpenTelemetry) ---
     langfuse_public_key: str | None = None

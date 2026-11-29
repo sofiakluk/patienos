@@ -1,0 +1,16 @@
+{#- One grading call per suspected diagnosis (patienos.diagnosis.grade). -#}
+<case>
+<chief_complaint>{{ case.presenting_complaint.chief_complaint }}</chief_complaint>
+<actual_diagnosis>{{ case.instructor_only.diagnosis }}</actual_diagnosis>
+<differentials>
+{% for d in case.instructor_only.differentials %}
+- {{ d }}
+{% else %}
+(none listed)
+{% endfor %}
+</differentials>
+</case>
+
+<student_diagnosis>{{ diagnosis }}</student_diagnosis>
+
+Grade the student's diagnosis. JSON object only.

@@ -44,6 +44,7 @@ def _add_debrief_routes(settings) -> None:
 
     from patienos.dashboard import render_dashboard, render_index, render_pending
     from patienos.debrief import load_report, sample_report
+    from patienos.diagnosis import load_diagnosis
 
     @app.get("/debrief-test", response_class=HTMLResponse, include_in_schema=False)
     async def debrief_test() -> str:
@@ -63,7 +64,7 @@ def _add_debrief_routes(settings) -> None:
         if report is None:
             # The extraction takes a few seconds after hang-up; the page reloads itself.
             return HTMLResponse(render_pending(), status_code=404)
-        return HTMLResponse(render_dashboard(report))
+        return HTMLResponse(render_dashboard(report, load_diagnosis(settings, session_id)))
 
 
 def _serve_media(app, settings) -> None:
