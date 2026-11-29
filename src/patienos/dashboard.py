@@ -88,13 +88,20 @@ padding:32px clamp(16px,4vw,40px) 56px;display:flex;flex-direction:column;gap:20
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 
 .ring{padding:clamp(18px,2.5vw,24px);display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center}
-.ring svg{flex:0 0 auto;width:min(190px,100%);height:auto}
-.ring-track{stroke:var(--fill)}
+.ring svg{flex:0 0 auto;width:min(270px,100%);height:auto;overflow:visible}
 .seg-content{--seg:#2b50d6}.seg-empathy{--seg:#0f9d76}.seg-loudness{--seg:#e07b12}
 .seg-pace{--seg:#8b46c9}.seg-interruptions{--seg:#d6336c}.seg-tone{--seg:#0e93b5}
-.ring circle[class^=seg-]{stroke:var(--seg)}
-.ring-n{font:700 52px var(--font-display);fill:var(--ink)}
-.ring-sub{font:500 13px var(--font);fill:var(--muted)}
+.radar-bg{fill:#26221c;stroke:#fff;stroke-width:1.5;stroke-linejoin:round}
+.radar-bg{fill:var(--bg);stroke:var(--line);stroke-width:1.5;stroke-linejoin:round}
+.radar-grid{fill:none;stroke:var(--line);stroke-width:1}
+.radar-shape{fill:var(--blue);fill-opacity:.16;stroke:var(--blue);stroke-width:2;stroke-linejoin:round}
+.radar-dot{fill:var(--surface);stroke:var(--blue);stroke-width:2}
+.radar-badge circle{fill:color-mix(in srgb,var(--seg,var(--muted)) 12%,#fff)}
+.radar-badge svg{color:var(--seg,var(--muted));overflow:visible}
+.radar-badge.na svg{opacity:.5}
+.ring-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.ring-total{color:var(--muted);font-size:13px;font-weight:500}
+.ring-total b{font:700 34px var(--font-display);color:var(--ink);margin-right:4px}
 .ring-list{list-style:none;margin:0;padding:0;display:grid;
 grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 @media (max-width:960px){.ring-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -104,8 +111,9 @@ grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:10px}
 .ring-list li .small{grid-column:1/-1;font-size:13px}
 .ring-list b{font-family:var(--font-display);font-size:22px;font-variant-numeric:tabular-nums}
 .ring-list .na b{color:var(--muted)}
-.ring-list i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;
-background:var(--seg,var(--line))}
+.ring-list .eyebrow{display:inline-flex;align-items:center}
+.ring-list i{display:inline-grid;place-items:center;margin-right:6px;color:var(--seg,var(--muted))}
+.ring-list .na i{color:var(--muted)}
 .voice{display:block;margin-top:2px;font-size:12px;color:var(--muted);text-align:right}
 .voice .flag{color:var(--red-ink);font-weight:600}
 
@@ -228,7 +236,7 @@ font-variant-numeric:tabular-nums}
 .feel-table th,.feel-table td{padding:4px 10px;text-align:right;border-bottom:1px solid var(--line)}
 .feel-table th:first-child{text-align:left}
 @media (max-width:640px){.ftip{width:200px}.fend{display:none}}
-@media (max-width:900px){.conversation{position:static;max-height:none}}
+@media (max-width:900px){.conversation{position:relative;top:0;max-height:none}}
 
 .feedback{display:flex;flex-direction:column;gap:20px}
 .panel>p{margin:0}
@@ -239,80 +247,76 @@ background:linear-gradient(90deg,var(--fill) 30%,#dde4f6 50%,var(--fill) 70%) 0 
 .skel-fact>.skel{width:18px;height:18px;border-radius:50%;flex-shrink:0}
 .skel-fact div{flex-grow:1;display:flex;flex-direction:column;gap:8px;padding:3px 0}
 .skel-fact div .skel+.skel{width:38%;height:9px}
-.ring-n{font-variant-numeric:tabular-nums}
-.ring-n.wait{fill:var(--blue-soft)}
-.ring circle.sweep{display:none}
+.ring-total b{font-variant-numeric:tabular-nums}
+.ring-total b.wait{color:var(--blue-soft)}
+.radar-badge{transition:opacity .8s}
+.radar-badge.wait{opacity:.45}
 html{overflow-anchor:none}
 .wrap{overflow-x:clip}
 .word{display:inline-block}
 .ring-list li .meter{grid-column:1/-1;display:block;height:4px;margin-top:6px;border-radius:2px;
 background:var(--line);overflow:hidden}
 .meter::after{content:"";display:block;width:var(--v);height:100%;border-radius:2px;background:var(--seg)}
-.burst{fill:none;stroke:var(--blue-soft);stroke-width:5;opacity:0}
 @media screen and (prefers-reduced-motion:no-preference){
-.rise{animation:rise .6s cubic-bezier(.2,.8,.2,1) var(--d,0s) backwards}
+.rise{animation:rise .9s var(--ease) var(--d,0s) backwards}
 /* title: word by word */
-.intro .eyebrow{animation:slide-left .6s var(--out) backwards}
-.word{animation:word .8s var(--spring) var(--d) backwards}
-.intro .chip{animation:pop-in .5s var(--spring) .55s backwards}
-.intro .chip+.chip{animation-delay:.65s}.intro .chip+.chip+.chip{animation-delay:.75s}
-/* cards are built: they swing up into place and their edge lights up */
+.intro .eyebrow{animation:slide-left 1s var(--ease) backwards}
+.word{animation:word 1.2s var(--ease) var(--d) backwards}
+.intro .chip{animation:pop-in 1s var(--ease) .9s backwards}
+.intro .chip+.chip{animation-delay:1.05s}.intro .chip+.chip+.chip{animation-delay:1.2s}
+/* cards are built: they rise into place while a lit edge fades away. The glow is a
+   pseudo-element so only opacity and transform animate (smooth on slow laptops). */
+.card.rise:not(.conversation),.ring-list li{position:relative}
+.card.rise::after,.ring-list li::after{content:"";position:absolute;inset:-1px;border-radius:inherit;
+pointer-events:none;opacity:0;border:1px solid var(--blue);box-shadow:0 18px 50px rgba(43,80,214,.22)}
 .wrap>.card.rise,.facts .panel.rise,.layout>.card.rise{
-animation:build .95s var(--spring) var(--d,0s) backwards,edge 1.5s ease-out var(--d,0s) backwards}
-/* ring: spins in, empty track first, then slice by slice with its tile */
-.ring .spin{animation:spin 1.8s var(--out) backwards}
-.ring circle.ring-track:not(.wait){animation:arc .6s var(--out) var(--t,0s) backwards}
-.ring circle.arc{animation:arc .75s var(--out) var(--d,0s) backwards,
-pop .55s ease-in-out calc(var(--d,0s) + .55s)}
-.ring-list li.rise{animation:slam .75s var(--spring) var(--d) backwards,
-arrive 1.2s ease-out calc(var(--d) + .35s)}
-.meter::after{animation:grow .9s var(--out) calc(var(--d,0s) + .2s) backwards}
-.burst{transform-origin:0 0;animation:burst 1.1s ease-out var(--d,2.5s)}
+animation:build 1.4s var(--ease) var(--d,0s) backwards}
+.card.rise::after{animation:glow 2.4s ease-in-out var(--d,0s)}
+/* radar: kept quiet on purpose */
+.radar-base,.radar-badge{animation:fade 1s ease .2s backwards}
+.radar-data{transform-origin:0 0;animation:grow-in 1.4s var(--ease) .6s backwards}
+.radar-dot.llm{animation:fade .6s ease backwards}
+.ring-list li.rise{animation:slam 1.2s var(--ease) var(--d) backwards}
+.ring-list li::after{border:2px solid var(--seg,var(--line));box-shadow:none}
+.ring-list li.rise::after{animation:glow 1.8s ease-in-out calc(var(--d) + .4s)}
+.meter::after{transform-origin:0 50%;animation:grow 1.4s var(--draw) calc(var(--d,0s) + .2s) backwards}
 /* chart: grid, legend, then the lines */
-.fgrid{transform-origin:34px 0;animation:gridline .8s var(--out) var(--d,0s) backwards}
-.faxis{animation:fade .6s ease .5s backwards}
-.fchip{animation:pop-in .45s var(--spring) var(--d,0s) backwards}
-/* conversation and facts: each side flies in from its own side, icons stamp on */
-.msg-doctor.rise{transform-origin:100% 100%;animation:from-right .6s var(--spring) var(--d) backwards}
-.msg-patient.rise{transform-origin:0 100%;animation:from-left .6s var(--spring) var(--d) backwards}
-.fact.rise{animation:slide-left .65s var(--spring) var(--d) backwards}
-.fact-icon{animation:stamp .5s var(--spring) calc(var(--d,0s) + .3s) backwards}
-.ring circle.sweep{display:inline;stroke-dashoffset:var(--from);
-animation:sweep 1.2s cubic-bezier(.65,0,.35,1) infinite alternate}
-.ring-list li.arrived{animation:arrive-big 1.6s ease-out}
-.fline{stroke-dasharray:1 2;animation:fdraw 1.7s cubic-bezier(.65,0,.35,1) var(--d,.6s) backwards}
-.fend{animation:slide-left .5s var(--spring) 2.4s backwards}
-.skel{animation:shimmer 1.6s linear infinite}
-.ring-track.wait,.ring-n.wait,.chip .dot{animation:pulse 1.4s ease-in-out infinite}
-.js [data-reveal]:not(.in),.js [data-reveal]:not(.in) *,
+.fgrid{transform-origin:34px 0;animation:gridline 1.4s var(--ease) var(--d,0s) backwards}
+.faxis{animation:fade 1.2s ease .8s backwards}
+.fchip{animation:pop-in .9s var(--ease) var(--d,0s) backwards}
+/* conversation and facts: each side glides in from its own side */
+.msg-doctor.rise{transform-origin:100% 100%;animation:from-right 1s var(--ease) var(--d) backwards}
+.msg-patient.rise{transform-origin:0 100%;animation:from-left 1s var(--ease) var(--d) backwards}
+.fact.rise,.session-list li.rise{animation:slide-left 1.1s var(--ease) var(--d) backwards}
+.fact-icon{animation:stamp .8s var(--ease) calc(var(--d,0s) + .45s) backwards}
+.ring-list li.arrived{animation:arrive 2.4s var(--ease)}
+.ring-list li.arrived::after{animation:glow 2.4s ease-in-out}
+.fline{stroke-dasharray:1 2;animation:fdraw 2.8s cubic-bezier(.45,0,.25,1) var(--d,1.1s) backwards}
+.fend{animation:slide-left 1s var(--ease) 4.4s backwards}
+.skel{animation:shimmer 2s linear infinite}
+.ring-total .wait,.chip .dot{animation:pulse 1.8s ease-in-out infinite}
+.js [data-reveal]:not(.in),.js [data-reveal]:not(.in) *,.js [data-reveal]:not(.in)::after,
 .js [data-reveal]:not(.in) *::after{animation-play-state:paused!important}
 .stalled .skel,.stalled .wait,.stalled .chip .dot{animation:none}
-.stalled .ring circle.sweep{display:none}
 }
-@keyframes rise{from{opacity:0;transform:translateY(var(--y,14px))}}
-:root{--spring:cubic-bezier(.2,1.25,.35,1);--out:cubic-bezier(.16,1,.3,1)}
-@keyframes word{from{opacity:0;transform:translateY(.9em) rotate(6deg);filter:blur(8px)}}
-@keyframes build{from{opacity:0;transform:perspective(1000px) translateY(70px) rotateX(14deg) scale(.94)}}
-@keyframes edge{0%,35%{border-color:var(--blue);box-shadow:0 18px 50px rgba(43,80,214,.22)}}
-@keyframes spin{from{transform:rotate(-200deg) scale(.45);opacity:0}}
-@keyframes pop{50%{stroke-width:33}}
-@keyframes slam{from{opacity:0;transform:translate(70px,18px) scale(.8)}}
-@keyframes grow{from{width:0}}
-@keyframes burst{from{opacity:.8;transform:scale(1)}to{opacity:0;transform:scale(1.36)}}
+:root{--ease:cubic-bezier(.22,1,.36,1);--draw:cubic-bezier(.33,1,.68,1)}
+@keyframes rise{from{opacity:0;transform:translateY(var(--y,18px))}}
+@keyframes word{from{opacity:0;transform:translateY(.6em)}}
+@keyframes build{from{opacity:0;transform:translateY(48px) scale(.97)}}
+@keyframes glow{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
+@keyframes slam{from{opacity:0;transform:translate(48px,12px) scale(.94)}}
+@keyframes grow{from{transform:scaleX(0)}}
 @keyframes gridline{from{transform:scaleX(0)}}
-@keyframes pop-in{from{opacity:0;transform:scale(.4)}}
-@keyframes from-right{from{opacity:0;transform:translateX(60px) scale(.7)}}
-@keyframes from-left{from{opacity:0;transform:translateX(-60px) scale(.7)}}
-@keyframes slide-left{from{opacity:0;transform:translateX(-36px)}}
-@keyframes stamp{from{opacity:0;transform:scale(2.6) rotate(-40deg)}}
-@keyframes arrive-big{20%{box-shadow:0 0 0 4px var(--seg),0 12px 34px rgba(43,80,214,.3);transform:scale(1.09)}
-to{box-shadow:0 0 0 4px transparent}}
-@keyframes sweep{to{stroke-dashoffset:var(--to)}}
-@keyframes arrive{20%{box-shadow:0 0 0 3px var(--seg)}to{box-shadow:0 0 0 3px transparent}}
+@keyframes pop-in{from{opacity:0;transform:scale(.75)}}
+@keyframes from-right{from{opacity:0;transform:translateX(36px) scale(.92)}}
+@keyframes from-left{from{opacity:0;transform:translateX(-36px) scale(.92)}}
+@keyframes slide-left{from{opacity:0;transform:translateX(-28px)}}
+@keyframes stamp{from{opacity:0;transform:scale(1.8) rotate(-25deg)}}
+@keyframes arrive{30%{transform:scale(1.05)}}
 @keyframes fdraw{from{stroke-dashoffset:1.01}}
 @keyframes fade{from{opacity:0}}
-@keyframes arc{from{stroke-dasharray:0 503}}
 @keyframes shimmer{from{background-position:100% 0}to{background-position:0 0}}
+@keyframes grow-in{from{opacity:0;transform:scale(.6)}}
 @keyframes pulse{50%{opacity:.35}}
 """
 
@@ -322,12 +326,12 @@ _JS = """
 (() => {
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const count = root => still || root.querySelectorAll('[data-count]').forEach(n => {
-  const end = +n.dataset.count, ms = +n.dataset.ms || 750;
+  const end = +n.dataset.count, ms = +n.dataset.ms || 1400;
   const t0 = performance.now() + +n.dataset.delay;
   n.textContent = '0';
   const tick = t => {
     const k = Math.min(1, Math.max(0, (t - t0) / ms));
-    n.textContent = Math.round(end * (1 - (1 - k) ** 4));
+    n.textContent = Math.round(end * (1 - (1 - k) ** 3));
     if (k < 1) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -337,11 +341,25 @@ const seen = new IntersectionObserver(entries => entries.forEach(e => {
   if (!e.isIntersecting) return;
   seen.unobserve(e.target);
   const now = performance.now();  // never keep an on-screen section blank for long
-  const at = still ? now : Math.max(now, Math.min(free, now + 1800));
+  const at = still ? now : Math.max(now, Math.min(free, now + (now < 9000 ? 3500 : 700)));
   free = at + +e.target.dataset.reveal;
   setTimeout(() => { e.target.classList.add('in'); count(e.target); }, at - now);
 }), {rootMargin: '0px 0px -40px 0px'});
 const watch = root => root.querySelectorAll('[data-reveal]').forEach(el => seen.observe(el));
+// The ending: the score shape eases out to its History corner, nothing is redrawn.
+const morph = (old, fresh) => {
+  const shape = old.querySelector('.radar-shape'), end = fresh.querySelector('.radar-shape');
+  const dot = fresh.querySelector('.llm');
+  if (!shape || !end) return old.replaceWith(fresh);
+  const nums = el => el.getAttribute('points').split(/[ ,]+/).map(Number);
+  const a = nums(shape), b = nums(end), t0 = performance.now() + 200;
+  const step = t => {
+    const k = still ? 1 : Math.min(1, Math.max(0, (t - t0) / 900)), e = 1 - (1 - k) ** 3;
+    shape.setAttribute('points', a.map((v, i) => (v + (b[i] - v) * e).toFixed(1)).join(' '));
+    if (k < 1) requestAnimationFrame(step); else if (dot) old.append(dot);
+  };
+  requestAnimationFrame(step);
+};
 document.documentElement.classList.add('js');
 watch(document);
 
@@ -364,12 +382,14 @@ const poll = async () => {
           const old = document.getElementById(fresh.id);
           if (!old) return;
           // The finale: History draws and lights up, then the total counts up. No initial delays.
-          fresh.querySelectorAll('.arc').forEach(a => a.style.setProperty('--d', '.2s'));
+          if (fresh.id === 'radar-data') return morph(old, fresh);
+          if (fresh.id === 'badge-content')  // only brighten it, no replay
+            return old.firstElementChild.setAttribute('class', fresh.firstElementChild.getAttribute('class'));
           fresh.querySelectorAll('[data-count]').forEach(n => {
-            n.dataset.delay = n.matches('.ring-n') ? 500 : 200;
-            if (n.matches('.ring-n')) n.dataset.ms = 1100;
+            const overall = fresh.id === 'ring-total';
+            n.dataset.delay = overall ? 900 : 300;
+            if (overall) n.dataset.ms = 2200;
           });
-          fresh.querySelectorAll('.burst').forEach(b => b.style.setProperty('--d', '1.5s'));
           if (fresh.id === 'tile-content') {
             fresh.style.setProperty('--d', '0s');
             if (status === 'ready') fresh.classList.replace('rise', 'arrived');
@@ -489,7 +509,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
     shown = set(sorted(names, key=lambda f: -spread[f])[:4])
 
     grid = "".join(
-        f'<line class="fgrid{" mid" if v in (25, 75) else ""}" style="--d:{v / 250:.2f}s" x1="{_PL}" x2="{_W - _PR}" '
+        f'<line class="fgrid{" mid" if v in (25, 75) else ""}" style="--d:{v / 150:.2f}s" x1="{_PL}" x2="{_W - _PR}" '
         f'y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
         + (f'<text class="faxis" x="{_PL - 10}" y="{y(v) + 4:.1f}" text-anchor="end">{v}</text>'
            if v in (0, 50, 100) else "")
@@ -511,7 +531,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
             d += f" C{m:.1f},{y0:.1f} {m:.1f},{y1:.1f} {x1:.1f},{y1:.1f}"
         lines.append(
             f'<path class="fline s-{f}" pathLength="1" stroke="{_FEELING_COLORS[f]}" d="{d}" '
-            f'style="--d:{0.6 + k * 0.15:.2f}s"/>'
+            f'style="--d:{1.1 + k * 0.25:.2f}s"/>'
         )
         ends.append([pts[-1][1], f])
     ends.sort()
@@ -554,7 +574,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
         )
 
     chips = "".join(
-        f'<label class="fchip" style="--d:{0.25 + k * 0.06:.2f}s"><input type="checkbox" id="fx-{f}"'
+        f'<label class="fchip" style="--d:{0.4 + k * 0.1:.2f}s"><input type="checkbox" id="fx-{f}"'
         f'{" checked" if f in shown else ""}><i style="background:{_FEELING_COLORS[f]}"></i>'
         f"{f.capitalize()}</label>"
         for k, f in enumerate(names)
@@ -567,7 +587,7 @@ def _feelings_chart(points: list[FeelingPoint], transcript: list[Turn]) -> str:
         + "</tr>"
         for f in names
     )
-    return f"""<section class="card panel feel rise" data-reveal="700" aria-labelledby="h-feel"><style>{toggles}</style>
+    return f"""<section class="card panel feel rise" data-reveal="1400" aria-labelledby="h-feel"><style>{toggles}</style>
 <div class="feel-head"><div><h2 id="h-feel" class="title-sm">How the patient felt</h2>
 <p class="muted small">Each feeling from 0 to 100 after each of your turns. Hover a turn to see why.</p>
 </div><div class="feel-legend" role="group" aria-label="Feelings shown">{chips}</div></div>
@@ -620,73 +640,117 @@ def _fact(r: FactResult, delay: float = 0) -> str:
     return "\n".join(parts)
 
 
-def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
-    """Donut of equal slices, one per dimension; each slice fills to its score.
+# 24x24 stroke glyphs, one per score dimension (see RingSegment.key).
+_SEG_ICONS = {
+    "content": '<path d="M6 7h12M6 12h12M6 17h7"/>',
+    "empathy": '<path d="M12 19s-7-4.2-7-9.5A3.8 3.8 0 0 1 12 7.3a3.8 3.8 0 0 1 7 2.2C19 14.8 12 19 12 19z"/>',
+    "loudness": '<path d="M5 10v4h3l4 3.5v-11L8 10z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5"/>',
+    "pace": '<path d="M5 16a7 7 0 1 1 14 0"/><path d="M12 16l3-4"/>',
+    "interruptions": '<path d="M5 9h14M5 15h14"/><path d="M16 6l3 3M8 18l-3-3"/>',
+    "tone": '<path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/>',
+}
 
-    Slices draw in one after another with their tiles. History (and so the total)
-    comes from the LLM: until `status` is "ready" it waits.
+
+def _seg_icon(key: str, size: int = 18) -> str:
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            f'{_SEG_ICONS.get(key, "<circle cx=\"12\" cy=\"12\" r=\"4\"/>")}</svg>')
+
+
+def _score_ring(segs: list[RingSegment], status: str = "ready") -> str:
+    """Radar polygon, one axis per dimension; the filled shape reaches each axis's score.
+
+    History (and so the total) comes from the LLM: until `status` is "ready" its
+    corner is left flat, and `_JS` eases it out when the score arrives.
     """
     if not segs:
         return ""
-    r, w, c = 80, 22, 2 * math.pi * 80
-    slot, gap = c / len(segs), 6
-    arcs, items = [], []
+    n, R = len(segs), 80
+
+    def pt(i: int, r: float) -> tuple[float, float]:
+        a = 2 * math.pi * i / n - math.pi / 2  # first axis points up
+        return r * math.cos(a), r * math.sin(a)
+
+    def poly(rs: list[float]) -> str:
+        return " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(i, r) for i, r in enumerate(rs)))
+
+    grid = "".join(
+        f'<polygon class="radar-grid" style="--d:{0.4 + k * 0.18:.2f}s" points="{poly([R * k / 5] * n)}"/>'
+        for k in range(1, 5)
+    )
+    spokes = "".join(
+        f'<line class="radar-grid" style="--d:{0.5 + i * 0.1:.2f}s" x2="{x:.1f}" y2="{y:.1f}"/>'
+        for i, (x, y) in enumerate(pt(i, R) for i in range(n))
+    )
+    badges, items, dots, points = [], [], [], []
     for i, s in enumerate(segs):
-        start, length = i * slot + gap / 2, slot - gap
-        delay = 0.55 + i * 0.24
+        delay = 0.9 + i * 0.42
         llm = s.key == "content"
         waiting = llm and status == "pending"
-        value = None if llm and status != "ready" else s.score
-        dash = lambda n: f'stroke-dasharray="{n:.1f} {c - n:.1f}" stroke-dashoffset="{-start:.1f}"'  # noqa: E731
-        arc = (f'<circle class="ring-track{" wait" if waiting else ""}" style="--t:{0.1 + i * 0.07:.2f}s" '
-               f'r="{r}" {dash(length)}/>')
-        if value:
-            arc += (f'<circle class="seg-{s.key} arc" style="--d:{delay:.2f}s" r="{r}" '
-                    f"{dash(length * value / 100)}>"
-                    f"<title>{escape(s.label)}: {value:.0f}</title></circle>")
-        if waiting:
-            dot = 24
-            arc += (f'<circle class="seg-{s.key} sweep" r="{r}" stroke-dasharray="{dot} {c - dot:.1f}" '
-                    f'style="--from:{-start:.1f};--to:{-(start + length - dot):.1f}"/>')
-        arcs.append(f'<g id="arc-{s.key}"{" data-live" if llm else ""}>{arc}</g>')
+        unknown = llm and status != "ready"
+        value = None if unknown else s.score
         detail = s.detail
         if waiting:
             number, detail = '<b class="skel"></b>', "reading the transcript"
         elif value is None:
             number = "<b>–</b>"
-            if llm and status == "failed":
+            if unknown:
                 detail = "feedback unavailable"
         else:
             number = f'<b data-count="{value:.0f}" data-delay="{delay * 1000:.0f}">{value:.0f}</b>'
-        state = f"seg-{s.key}" if value is not None or waiting else "na"
+
+        x, y = pt(i, R * (value or 0) / 100)
+        points.append(None if unknown else (x, y))  # not yet judged is not a zero
+        measured = ("being worked out" if waiting else
+                    "not measured" if value is None else f"{value:.0f}")
+        tip = f"<title>{escape(s.label)}: {measured}</title>"
+        if value is not None:
+            dots.append(f'<circle class="radar-dot{" llm" if llm else ""}" '
+                        f'cx="{x:.1f}" cy="{y:.1f}" r="4">{tip}</circle>')
+        bx, by = pt(i, R + 30)
+        cls = f"seg-{s.key}" if value is not None else f"seg-{s.key} wait" if waiting else "na"
+        badge = (
+            f'<g class="radar-badge {cls}" transform="translate({bx:.1f} {by:.1f})">{tip}'
+            f'<g><circle r="18"/>'
+            f'<g transform="translate(-11 -11)">{_seg_icon(s.key, 22)}</g></g></g>'
+        )
+        badges.append(f'<g id="badge-{s.key}" data-live>{badge}</g>' if llm else badge)
+
         meter = ("" if value is None else
                  f'<span class="meter" style="--v:{value:.0f}%" aria-hidden="true"></span>')
+        state = f"seg-{s.key}" if value is not None or waiting else "na"
         items.append(
             f'<li class="{state} rise" style="--d:{delay:.2f}s" id="tile-{s.key}"'
             f'{" data-live" if llm else ""}>'
-            f'<span class="eyebrow"><i aria-hidden="true"></i>{escape(s.label)}</span>{number}'
+            f'<span class="eyebrow"><i>{_seg_icon(s.key, 18)}</i>{escape(s.label)}</span>{number}'
             f'<span class="muted small">{escape(detail)}</span>{meter}</li>'
         )
+
+    for i, p in enumerate(points):
+        if p is None:
+            around = [q for q in (points[i - 1], points[(i + 1) % n]) if q] or [(0.0, 0.0)]
+            points[i] = tuple(sum(axis) / len(around) for axis in zip(*around))
+    path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+    history = f'<polygon class="radar-shape" points="{path}"/>' + "".join(dots)
+
     total = overall_score(segs) if status == "ready" else None
-    sub = "overall"
+    outline = poly([R] * n)
     if status == "pending":
-        label, sub = "Overall score is still being worked out", "scoring"
-        number = '<text class="ring-n wait" text-anchor="middle" y="14">···</text>'
+        label = "Overall score is still being worked out"
+        number = '<b class="wait">···</b>'
     elif total is None:
-        label = "No overall score"
-        number = '<text class="ring-n" text-anchor="middle" y="14">–</text>'
+        label, number = "No overall score", "<b>–</b>"
     else:
         label = f"Overall {total:.0f} of 100"
-        number = (f'<text class="ring-n" text-anchor="middle" y="14" data-count="{total:.0f}" '
-                  f'data-delay="550" data-ms="2000">{total:.0f}</text>'
-                  '<circle class="burst" r="80" aria-hidden="true"/>')
-    return f"""<section class="card ring rise" data-reveal="1800" aria-labelledby="h-ring">
-<svg id="ring-svg" viewBox="-110 -110 220 220" role="img" aria-label="{label}">
-<g class="spin"><g transform="rotate(-90)" fill="none" stroke-width="{w}">{"".join(arcs)}</g></g>
-<g id="ring-total" data-live>{number}
-<text class="ring-sub" text-anchor="middle" y="38">{sub}</text></g></svg>
+        number = f'<b data-count="{total:.0f}" data-delay="900" data-ms="3400">{total:.0f}</b>'
+    return f"""<section class="card ring rise" data-reveal="3200" aria-labelledby="h-ring">
+<svg id="ring-svg" class="radar" viewBox="-135 -135 270 270" role="img" aria-label="{label}">
+<g class="radar-base"><polygon class="radar-bg" points="{outline}"/>{grid}{spokes}</g>
+<g id="radar-data" class="radar-data" data-live>{history}</g>
+{"".join(badges)}</svg>
 <div style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
-<h2 id="h-ring" class="title-sm" title="Overall = mean of the measured slices. Voice slices need a voice call.">How it went</h2>
+<div class="ring-head"><h2 id="h-ring" class="title-sm" title="Overall = mean of the measured scores. Voice scores need a voice call.">How it went</h2>
+<span class="ring-total" id="ring-total" data-live>{number}/100 overall</span></div>
 <ul class="ring-list">{"".join(items)}</ul>
 </div></section>"""
 
@@ -713,20 +777,20 @@ def _waiting(report: DebriefReport) -> str:
     """Stands where the LLM feedback will go (or says why it never will)."""
     if report.status == "failed":
         return (
-            '<section class="card panel rise" data-reveal="150" role="status">'
+            '<section class="card panel rise" data-reveal="350" role="status">'
             """<h2 class="title-sm">Feedback couldn't be generated</h2>"""
             '<p class="muted small">The fact check failed, so History and the overall score are '
             "missing. Everything else on this page is complete. The server log has the reason."
             "</p></section>"
         )
     rows = "".join(
-        f'<li class="fact skel-fact rise" style="--d:{0.15 + i * 0.08:.2f}s" aria-hidden="true">'
+        f'<li class="fact skel-fact rise" style="--d:{0.2 + i * 0.12:.2f}s" aria-hidden="true">'
         '<span class="skel"></span><div><span class="skel"></span><span class="skel"></span>'
         "</div></li>"
         for i in range(min(report.overall.total, 5))
     )
     return (
-        '<section class="card panel rise" data-reveal="150" role="status">'
+        '<section class="card panel rise" data-reveal="350" role="status">'
         '<div class="panel-head"><h2 class="title-sm">Your feedback</h2>'
         '<span class="chip chip-blue"><span class="dot" aria-hidden="true"></span>In progress</span>'
         '</div><p class="muted small" id="wait-note">Checking which of the '
@@ -747,10 +811,10 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
         t = report.by_importance[imp]
         # Critical facts start open; the other groups start closed, their count still visible.
         is_open = " open" if imp == Importance.critical else ""
-        start, step = (0.35, 0.12) if is_open else (0, 0.04)
+        start, step = (0.6, 0.22) if is_open else (0, 0.07)
         items = "\n".join(_fact(r, start + min(i, 8) * step) for i, r in enumerate(group))
         panels.append(
-            f'<section class="card panel fold rise" data-reveal="150" aria-labelledby="h-{imp.value}">'
+            f'<section class="card panel fold rise" data-reveal="350" aria-labelledby="h-{imp.value}">'
             f'<details class="fx"{is_open}><summary>{_chev(20)}'
             f'<h2 id="h-{imp.value}" class="title-sm">{_LABELS[imp]} facts</h2>'
             f'<span class="muted small">{t.uncovered} of {t.total} uncovered</span></summary>'
@@ -762,7 +826,7 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
     if report.learning_objectives:
         items = "".join(f"<li>{escape(x)}</li>" for x in report.learning_objectives)
         objectives = (
-            '<section class="card panel rise" data-reveal="150">'
+            '<section class="card panel rise" data-reveal="350">'
             '<h2 class="title-sm">Learning objectives</h2>'
             f'<ul class="obj">{items}</ul></section>'
         )
@@ -772,7 +836,7 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
     voice = dict(zip(doctor_turns, report.delivery))
     transcript = "\n".join(
         f'<li class="msg {"msg-doctor" if t.speaker == "Doctor" else "msg-patient"} rise" '
-        f'style="--d:{0.35 + min(i, 10) * 0.14:.2f}s" id="t{t.index}">'
+        f'style="--d:{0.6 + min(i, 10) * 0.28:.2f}s" id="t{t.index}">'
         f'<span class="who">{"You" if t.speaker == "Doctor" else "Patient"} · turn {t.index}</span>'
         f'<span class="bubble">{escape(t.text)}</span>{_voice_line(voice.get(t.index))}</li>'
         for i, t in enumerate(report.transcript)
@@ -786,12 +850,12 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
     )
     polling = f' data-poll="{escape(poll)}"' if report.status == "pending" else ""
     title = " ".join(
-        f'<span class="word" style="--d:{0.1 + i * 0.05:.2f}s">{escape(word)}</span>'
+        f'<span class="word" style="--d:{0.15 + i * 0.09:.2f}s">{escape(word)}</span>'
         for i, word in enumerate(report.case_title.split())
     )
 
     body = f"""<main class="wrap" data-status="{report.status}"{polling}>
-<div class="intro" data-reveal="550">
+<div class="intro" data-reveal="900">
 <p class="eyebrow">Session debrief</p>
 <h1 class="display">{title}</h1>
 <div class="meta">
@@ -811,7 +875,7 @@ def render_dashboard(report: DebriefReport, poll: str = "") -> str:
 <div class="feedback" id="feedback" data-live>{"".join(panels)}</div>
 {objectives}
 </div>
-<section class="card conversation rise" data-reveal="150" aria-labelledby="conversation-title">
+<section class="card conversation rise" data-reveal="350" aria-labelledby="conversation-title">
 <div class="conversation-head">
 <h2 id="conversation-title" class="title-sm">Conversation</h2>
 <span class="chip">{len(report.transcript)} turns</span>
@@ -829,15 +893,16 @@ def render_index(sessions: list[str]) -> str:
     """The list at /debrief, newest first."""
     if sessions:
         rows = "".join(
-            f'<li><a class="session-row" href="/debrief/{escape(s)}">'
+            f'<li class="rise" style="--d:{0.15 + min(i, 12) * 0.08:.2f}s">'
+            f'<a class="session-row" href="/debrief/{escape(s)}">'
             f'<span class="session-row-text"><span class="session-row-name">{escape(s)}</span>'
             f"</span>{_CHEVRON}</a></li>"
-            for s in sessions
+            for i, s in enumerate(sessions)
         )
         content = f'<ul class="session-list">{rows}</ul>'
     else:
         content = (
-            '<div class="card empty"><p class="muted">No debriefs yet. Finish a consultation '
+            '<div class="card empty rise"><p class="muted">No debriefs yet. Finish a consultation '
             f'first.</p><a class="btn-primary" href="{APP_URL}">Start a consultation</a></div>'
         )
     body = (
